@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<!-- 高保真原型 v2（阶段9 视觉定稿：Jira 专业密集锚点 + 标准无障碍）
+     结构契约 11 条已于骨架版逐项核对通过；本版新增：四态切换演示、灰阶开关（评审簇默认收起，关闭态=真实产品长相） -->
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>项目数据底座</title>
+<style>
+  :root{
+    --bg:#f4f6f8; --surface:#ffffff; --border:#dfe3e8; --border-strong:#c1c7cd;
+    --text:#172b4d; --muted:#6b778c;
+    --primary:#0052cc; --primary-dark:#0747a6; --primary-tint:#e9f2ff;
+    --success:#1f845a; --success-tint:#e3fcef;
+    --warning:#8a5a00; --warning-tint:#fff7e0;
+    --danger:#c9372c; --danger-tint:#ffebe6;
+    --neutral-chip:#ebecf0;
+    --s0:#c9372c; --s1:#b45309; --s2:#946f00; --s3:#6b778c;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--text); font-size:13px; line-height:1.5; }
+  body.gray { filter:grayscale(1); }
+  a { color:var(--primary); }
+  /* 顶栏 */
+  .topbar { height:48px; background:#ffffff; display:flex; align-items:center; gap:16px; padding:0 20px; border-bottom:1px solid var(--border); position:fixed; top:0; left:0; right:0; z-index:10; }
+  .topbar .brand { font-weight:600; font-size:14px; color:var(--primary); }
+  .topbar .search { flex:1; max-width:420px; background:var(--bg); border:1px solid var(--border); border-radius:4px; padding:6px 12px; color:var(--muted); }
+  .topbar .who { margin-left:auto; padding:5px 12px; border-radius:4px; background:var(--neutral-chip); font-size:12px; }
+  /* 评审簇（默认收起；关闭态=真实产品长相） */
+  .review { position:relative; }
+  .review > button { background:var(--neutral-chip); border:1px solid var(--border-strong); border-radius:4px; padding:5px 10px; font-size:12px; cursor:pointer; color:var(--muted); }
+  .review .panel { display:none; position:absolute; right:0; top:34px; background:var(--surface); border:1px solid var(--border-strong); border-radius:4px; padding:12px; width:230px; box-shadow:0 4px 12px rgba(9,30,66,.15); z-index:20; }
+  .review.open .panel { display:block; }
+  .review label { display:block; font-size:12px; margin:6px 0; color:var(--text); }
+  .review select { width:100%; padding:4px; border:1px solid var(--border-strong); border-radius:3px; font-size:12px; }
+  /* 侧边导航 */
+  .sidebar { position:fixed; top:48px; left:0; bottom:0; width:200px; background:#ffffff; border-right:1px solid var(--border); display:flex; flex-direction:column; padding:12px 0; }
+  .sidebar a { display:block; padding:10px 20px; color:var(--text); text-decoration:none; border-left:3px solid transparent; font-size:13px; }
+  .sidebar a.active { background:var(--primary-tint); border-left-color:var(--primary); font-weight:600; color:var(--primary-dark); }
+  .sidebar .spacer { flex:1; }
+  .sidebar .scope { margin:0 12px; background:var(--bg); border:1px solid var(--border); border-radius:4px; padding:8px 10px; font-size:12px; color:var(--muted); }
+  main { margin:48px 0 0 200px; padding:20px 24px; min-height:calc(100vh - 48px); }
+  .page { display:none; } .page.active { display:block; }
+  h1 { font-size:18px; margin-bottom:16px; }
+  h2 { font-size:13px; margin:16px 0 8px; font-weight:600; }
+  /* 横幅与卡片 */
+  .banner { background:var(--warning-tint); border:1px solid #e8d9a0; border-radius:4px; padding:10px 14px; margin-bottom:16px; display:flex; gap:10px; align-items:center; color:var(--warning); font-weight:500; }
+  .banner.error { background:var(--danger-tint); border-color:#f0b3ae; color:var(--danger); }
+  .banner.info { background:var(--primary-tint); border-color:#b3d0f5; color:var(--primary-dark); }
+  .banner.success { background:var(--success-tint); border-color:#a5dfc6; color:var(--success); }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:4px; padding:14px; margin-bottom:12px; }
+  .row { display:flex; align-items:center; gap:10px; padding:9px 4px; border-bottom:1px solid #f0f1f4; }
+  .row:last-child { border-bottom:none; }
+  .chip { font-size:12px; border-radius:3px; padding:2px 8px; white-space:nowrap; font-weight:500; }
+  .chip.contra { background:var(--danger-tint); color:var(--danger); }
+  .chip.process { background:var(--warning-tint); color:var(--warning); }
+  .chip.stale { background:var(--neutral-chip); color:var(--muted); }
+  .chip.info { background:var(--primary-tint); color:var(--primary-dark); }
+  .chip.sev { color:#fff; font-weight:600; }
+  .chip.s0 { background:var(--s0); } .chip.s1 { background:var(--s1); } .chip.s2 { background:var(--s2); } .chip.s3 { background:var(--s3); }
+  .muted { color:var(--muted); font-size:12px; }
+  .link { color:var(--primary); text-decoration:none; cursor:pointer; }
+  .link:hover { text-decoration:underline; }
+  .btn { display:inline-block; background:var(--primary); color:#fff; border:none; border-radius:4px; padding:7px 14px; cursor:pointer; font-size:13px; margin-right:8px; }
+  .btn:hover { background:var(--primary-dark); }
+  .btn.ghost { background:var(--surface); color:var(--text); border:1px solid var(--border-strong); }
+  .btn.danger-ghost { background:var(--surface); color:var(--danger); border:1px solid var(--border-strong); }
+  .cols { display:flex; gap:16px; }
+  .col-list { flex:2; min-width:0; } .col-detail { flex:3; min-width:0; }
+  .segment { display:inline-flex; border:1px solid var(--border-strong); border-radius:4px; overflow:hidden; margin-bottom:12px; }
+  .segment span { padding:6px 14px; background:var(--bg); cursor:pointer; border-right:1px solid var(--border); font-size:13px; }
+  .segment span.on { background:var(--primary-tint); color:var(--primary-dark); font-weight:600; }
+  .srcbox { background:#fafbfc; border:1px solid var(--border); border-radius:4px; padding:10px 12px; margin:6px 0; }
+  .mask { background:#44546f; color:#44546f; border-radius:2px; padding:0 6px; user-select:none; }
+  .timeline { border-left:2px solid var(--border-strong); margin:8px 0 8px 6px; padding-left:16px; }
+  .timeline .tl { position:relative; padding:6px 0; }
+  .timeline .tl::before { content:""; position:absolute; left:-21px; top:12px; width:8px; height:8px; border-radius:50%; background:var(--primary); }
+  .timeline .tl.stale-pt::before { background:var(--s1); }
+  .steps { display:flex; gap:4px; margin-bottom:14px; flex-wrap:wrap; }
+  .steps span { font-size:12px; padding:4px 10px; background:var(--neutral-chip); border:1px solid var(--border); border-radius:3px; color:var(--muted); }
+  .steps span.done { background:var(--success-tint); color:var(--success); border-color:#a5dfc6; }
+  .steps span.cur { background:var(--primary); color:#fff; border-color:var(--primary); font-weight:600; }
+  .note { font-size:12px; color:var(--muted); margin-top:6px; }
+  table { width:100%; border-collapse:collapse; background:var(--surface); }
+  th,td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); font-size:13px; }
+  th { background:var(--bg); font-weight:600; }
+  .st-ok { color:var(--success); font-weight:500; }
+  .st-stale { color:var(--warning); font-weight:500; }
+  .st-down { color:var(--danger); font-weight:500; }
+  .state-block { display:none; } .state-block.on { display:block; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span class="brand">项目数据底座</span>
+  <span class="search">搜索：需求 / 风险 / 信号…  ⌘K</span>
+  <span class="who">PM · 张三（占位）</span>
+  <span class="review" id="review">
+    <button onclick="toggleReview()">评审工具</button>
+    <div class="panel">
+      <label><input type="checkbox" id="grayToggle" onchange="toggleGray()"> 灰阶模式（验证层级与状态）</label>
+      <label>「风险与信号」页四态演示：
+        <select id="stateSel" onchange="setState(this.value)">
+          <option value="normal">正常</option>
+          <option value="empty">空状态</option>
+          <option value="loading">加载中</option>
+          <option value="error">错误</option>
+          <option value="success">成功反馈</option>
+        </select>
+      </label>
+    </div>
+  </span>
+</div>
+
+<nav class="sidebar">
+  <a data-nav="workbench" class="active" onclick="go('workbench')">工作台</a>
+  <a data-nav="signals" onclick="go('signals')">风险与信号</a>
+  <a data-nav="kanban" onclick="go('kanban')">看板</a>
+  <a data-nav="approvals" onclick="go('approvals')">审批与触达</a>
+  <a data-nav="settings" onclick="go('settings')">设置</a>
+  <span class="spacer"></span>
+  <div class="scope">项目范围<br>▾ 项目 A（占位）</div>
+</nav>
+
+<main>
+
+  <!-- ① 工作台 -->
+  <section class="page active" id="page-workbench">
+    <h1>工作台</h1>
+    <div class="banner">◐ 数据新鲜度提示：本项目 3 个数据来源中 1 个已 8 小时未同步 —— 当前看到的是残缺事实</div>
+    <div class="kpis">
+      <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:24px;font-weight:600;color:var(--s0)">2</div><div class="muted">S0 风险 · 前往风险与信号 →</div></div>
+      <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:24px;font-weight:600;color:var(--s1)">5</div><div class="muted">S1 风险 · 前往风险与信号 →</div></div>
+      <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:24px;font-weight:600;color:var(--primary)">7</div><div class="muted">未处置信号 · 立即处理 →</div></div>
+      <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:24px;font-weight:600;color:var(--warning)">1</div><div class="muted">陈旧来源 · 查看设置 →</div></div>
+    </div>
+    <h2>今日关注</h2>
+    <div class="card">
+      <div class="row"><span class="chip sev s0">S0</span><span class="chip contra">矛盾</span><span>交付日期两来源不一致（需求占位 R-01）</span><span class="muted">2h 前</span><span class="link" onclick="go('signals')">处理 →</span></div>
+      <div class="row"><span class="chip sev s1">S1</span><span class="chip process">过程异常</span><span>截止日被修改 2 次（任务占位 T-12）</span><span class="muted">5h 前</span><span class="link" onclick="go('signals')">处理 →</span></div>
+      <div class="row"><span class="chip sev s1">S1</span><span class="chip info">风险</span><span>关键依赖阻塞，已升级至部门级（占位）</span><span class="muted">2 天前</span><span class="link" onclick="go('signals')">处理 →</span></div>
+      <div class="row"><span class="link" onclick="go('signals')">查看全部风险与信号 →</span></div>
+    </div>
+    <h2>本迭代概况</h2>
+    <div class="card"><span class="muted">需求 12 · 任务 48 · 在办 21 · 阻塞 3（口径：语义层统一）</span></div>
+  </section>
+
+  <!-- ② 风险与信号（含四态演示） -->
+  <section class="page" id="page-signals">
+    <h1>风险与信号</h1>
+    <div class="segment" id="sig-filter"><span class="on">全部</span><span>未处置</span><span>盲区视图</span></div>
+
+    <div class="state-block on" id="sig-normal">
+      <div class="cols">
+        <div class="col-list">
+          <div class="card">
+            <div class="row"><span class="chip contra">矛盾</span><span>交付日期两来源不一致</span><span class="chip sev s0">S0</span><span class="muted">2h 前</span></div>
+            <div class="row"><span class="chip process">过程异常</span><span>截止日被修改 ≥2 次</span><span class="chip sev s1">S1</span><span class="muted">5h 前</span></div>
+            <div class="row"><span class="chip stale">陈旧</span><span>任务连续两周无进展</span><span class="chip sev s2">S2</span><span class="muted">1 天前</span></div>
+            <div class="row"><span class="chip contra">矛盾</span><span>需求状态两来源冲突</span><span class="chip sev s1">S1</span><span class="muted">1 天前</span></div>
+            <div class="row"><span class="chip info">风险</span><span>关键依赖阻塞（在册风险）</span><span class="chip sev s1">S1</span><span class="muted">3 天前</span></div>
+          </div>
+        </div>
+        <div class="col-detail">
+          <div class="card">
+            <h2>信号详情：交付日期两来源不一致</h2>
+            <p><span class="chip contra">矛盾</span> <span class="chip stale">未处置</span> <span class="muted">检测于 2h 前 · 主体：需求占位 R-01</span></p>
+            <div class="srcbox"><strong>来源 A：需求平台</strong><br>交付日期 = <strong>12-20</strong> <span class="muted">· as-of 今天 09:00</span></div>
+            <div class="srcbox"><strong>来源 B：项目表格</strong><br>交付日期 = <strong>12-27</strong> <span class="muted">· as-of 昨天 18:00</span></div>
+            <p class="note">展示值按字段声明的来源优先级选择（当前展示来源 A），两个原值均永久保留</p>
+            <h2>证据链回放</h2>
+            <div class="timeline">
+              <div class="tl">矛盾检出 · 平台规则 · 今天 08:40</div>
+              <div class="tl stale-pt">表格单元格更新 · 来源 B · 昨天 18:00</div>
+              <div class="tl">需求平台字段变更 · 来源 A · 今天 09:00</div>
+            </div>
+            <div class="srcbox">
+              越级回放示例：<span class="mask">张某某</span>（个人明细已脱敏）<br>
+              <span class="muted">有权限者可核实原始单据</span>
+            </div>
+            <p style="margin-top:12px">
+              <button class="btn">认可 → 生成风险</button>
+              <button class="btn ghost">驳回（须附理由）</button>
+              <button class="btn ghost">不是我的 → 改派</button>
+              <span class="link" onclick="go('entity')" style="margin-left:8px">打开主体实体详情 →</span>
+            </p>
+            <p class="note">驳回理由：重复 / 已知在册 / 数据陈旧 / 非风险 / 其他（须附文本说明）</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="state-block" id="sig-empty">
+      <div class="card" style="text-align:center; padding:48px">
+        <p style="font-size:28px">✓</p>
+        <h2>当前没有待处置的信号</h2>
+        <p class="muted">新信号由规则引擎自动检出后出现在这里；也可切换到「全部」查看在册风险</p>
+      </div>
+    </div>
+
+    <div class="state-block" id="sig-loading">
+      <div class="card" style="text-align:center; padding:48px">
+        <p class="muted">正在从语义层加载信号列表…</p>
+      </div>
+    </div>
+
+    <div class="state-block" id="sig-error">
+      <div class="banner error">✕ 信号列表加载失败：语义层服务无响应（占位错误）</div>
+      <div class="card" style="text-align:center; padding:32px">
+        <p class="muted">可以点击重试；若持续失败，请检查数据来源健康状态</p>
+        <p style="margin-top:12px"><button class="btn">重试</button> <button class="btn ghost" onclick="go('settings')">查看来源健康 →</button></p>
+      </div>
+    </div>
+
+    <div class="state-block" id="sig-success">
+      <div class="banner success">✓ 已确认为风险 R-08（占位），信号已关闭并挂回原始单据</div>
+      <div class="card" style="text-align:center; padding:32px">
+        <p class="muted">下一步：在风险详情中补充缓解措施；升级时间将由规则按严重度推导</p>
+        <p style="margin-top:12px"><button class="btn" onclick="go('entity')">查看风险详情 →</button> <button class="btn ghost" onclick="setState('normal')">返回列表</button></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 实体详情 -->
+  <section class="page" id="page-entity">
+    <h1>实体详情：需求占位 R-01（占位标题）</h1>
+    <div class="card">
+      <div class="steps"><span>澄清</span><span class="done">评审</span><span class="done">串讲</span><span class="cur">开发中</span><span>上线</span><span>关闭</span></div>
+      <p><span class="chip info">状态：开发中</span> <span class="chip stale">owner：张三（占位）</span> <span class="muted">来源：需求平台 · ref 占位</span></p>
+    </div>
+    <h2>关键字段 · 多来源值并陈</h2>
+    <div class="card">
+      <table>
+        <tr><th>字段</th><th>来源 A 值</th><th>来源 B 值</th><th>展示值</th><th>as-of</th></tr>
+        <tr><td>交付日期</td><td><strong>12-20</strong>（需求平台）</td><td>12-27（项目表格）</td><td>12-20</td><td>今天</td></tr>
+        <tr><td>负责人</td><td><span class="mask">张某某</span></td><td>—</td><td>张三</td><td>昨天</td></tr>
+        <tr><td>进度</td><td><strong>70%</strong>（站会记录）</td><td>无记录</td><td>70%</td><td>2h 前</td></tr>
+      </table>
+      <p class="note">冲突字段以信号形式在册（矛盾即信号）；各来源原值永不覆盖</p>
+    </div>
+    <h2>补齐建议</h2>
+    <div class="card">
+      <div class="row"><span class="chip stale">缺失</span><span>target_date 未由任何来源提供</span><span class="link">查看全部补齐建议（本周额度 3/5）→</span></div>
+    </div>
+    <h2>关联信号与风险</h2>
+    <div class="card">
+      <div class="row"><span class="chip contra">矛盾</span><span>交付日期两来源不一致</span><span class="chip stale">未处置</span><span class="link" onclick="go('signals')">查看信号 →</span></div>
+    </div>
+    <p><button class="btn ghost" onclick="go('signals')">← 返回风险与信号</button></p>
+  </section>
+
+  <!-- ④ 看板 -->
+  <section class="page" id="page-kanban">
+    <h1>看板（Spec 驱动）</h1>
+    <div class="cols">
+      <div class="col-list">
+        <div class="card">
+          <div class="row"><span class="chip info">spec</span><span>迭代风险总览.spec</span><span class="muted">Git 管理 · 默认看板</span></div>
+          <div class="row"><span class="chip info">spec</span><span>部门周报看板.spec</span><span class="muted">Git 管理</span></div>
+          <div class="row"><span class="link">+ 新建 Spec（文件 + Git 管理）</span></div>
+        </div>
+      </div>
+      <div class="col-detail">
+        <div class="card" style="min-height:280px">
+          <h2>迭代风险总览 · 预览</h2>
+          <div class="kpis">
+            <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:22px;font-weight:600;color:var(--s0)">2</div><div class="muted">S0 风险</div></div>
+            <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:22px;font-weight:600;color:var(--s1)">5</div><div class="muted">S1 风险</div></div>
+            <div class="kpi card" style="margin-bottom:0"><div class="num" style="font-size:22px;font-weight:600;color:var(--primary)">82%</div><div class="muted">需求数据完整率</div></div>
+          </div>
+          <table style="margin-top:12px">
+            <tr><th>需求（占位）</th><th>风险</th><th>信号</th><th>状态</th></tr>
+            <tr><td>R-01 占位标题一</td><td>1 × S0</td><td>1 条未处置</td><td><span class="st-down">✕ 交付受威胁</span></td></tr>
+            <tr><td>R-02 占位标题二</td><td>—</td><td>—</td><td><span class="st-ok">● 正常</span></td></tr>
+            <tr><td>R-03 占位标题三</td><td>—</td><td>1 条已驳回</td><td><span class="st-stale">◐ 数据陈旧</span></td></tr>
+          </table>
+          <p class="note">渲染结果按查看者 scope 自动裁剪：同一 Spec，不同角色看到不同切片</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ⑤ 审批与触达 -->
+  <section class="page" id="page-approvals">
+    <h1>审批与触达</h1>
+    <h2>待审批</h2>
+    <div class="card">
+      <div class="row"><span class="chip sev s0">L3</span><span>修改他人记录（动作占位）</span><span class="chip contra">受污染 · MCP 来源</span><span class="link">逐条批准 →</span></div>
+      <div class="row"><span class="chip sev s1">L2</span><span>今日 6 条广播类触达（摘要审批）</span><span class="link">批量审批 →</span></div>
+    </div>
+    <h2>影子触达记录</h2>
+    <div class="card">
+      <div class="row"><span>S0 风险提醒 → owner 张三（占位）</span><span class="chip stale">影子 · 未真发</span><span class="link">标注处置分类 →</span></div>
+      <div class="row"><span>交付受威胁（按症状聚合：延期 + 资源缺口，占位）</span><span class="chip stale">影子 · 未真发</span><span class="link">标注处置分类 →</span></div>
+      <div class="row"><span>S0 越预算送达（占位）</span><span class="chip process">单列统计</span><span class="link">标注处置分类 →</span></div>
+      <p class="note">处置分类：已处理 / 已升级 / 仅供参考 / 已知在册 / 重复 / 数据陈旧 / 非风险 / 不是我的 —— 仅「收到」不算有效处置</p>
+    </div>
+    <h2>已发出触达</h2>
+    <div class="card">
+      <div class="row"><span>S1 风险提醒（已发出）</span><span class="muted">发出于 3h 前</span><span class="link">更正 · 静默</span></div>
+    </div>
+  </section>
+
+  <!-- ⑥ 设置 -->
+  <section class="page" id="page-settings">
+    <h1>设置</h1>
+    <h2>数据来源健康监控</h2>
+    <div class="card">
+      <table>
+        <tr><th>来源</th><th>状态</th><th>最近同步</th><th>新鲜度阈值</th><th>schema 漂移</th></tr>
+        <tr><td>需求平台（占位）</td><td><span class="st-ok">● 正常</span></td><td>10 分钟前</td><td>1h</td><td>—</td></tr>
+        <tr><td>项目表格（占位）</td><td><span class="st-stale">◐ 陈旧 · 盲区中</span></td><td>8 小时前</td><td>4h</td><td>—</td></tr>
+        <tr><td>邮件列表（占位）</td><td><span class="st-down">✕ 失联</span></td><td>2 小时前</td><td>12h</td><td>已报警</td></tr>
+      </table>
+      <p class="note">失联 5 分钟内报警；陈旧来源只产生盲区，不产生风险</p>
+    </div>
+    <h2>身份映射冲突裁决</h2>
+    <div class="card">
+      <div class="row"><span>别名「zhang.s」与「张三」归属冲突</span><span class="chip process">冲突保留</span><span class="link">人工裁决 →</span></div>
+    </div>
+    <h2>访问日志 · 谁看过我的明细</h2>
+    <div class="card">
+      <div class="row"><span><span class="mask">李某某</span> 查看了你的任务明细</span><span class="muted">昨天 16:20</span></div>
+      <div class="row"><span><span class="mask">王某某</span> 回放了与你相关的证据链</span><span class="muted">2 天前</span></div>
+    </div>
+    <h2>权限与审计</h2>
+    <div class="card"><span class="muted">scope 三态管理（项目 / 用户 / 用户组）· 审计日志查询 · 平台数据不用于个人绩效评估</span></div>
+  </section>
+
+</main>
+
+<script>
+function go(id) {
+  var pages = document.querySelectorAll('.page');
+  for (var i = 0; i < pages.length; i++) pages[i].classList.remove('active');
+  document.getElementById('page-' + id).classList.add('active');
+  var links = document.querySelectorAll('.sidebar a');
+  for (var j = 0; j < links.length; j++) {
+    links[j].classList.toggle('active', links[j].getAttribute('data-nav') === id);
+  }
+}
+var seg = document.getElementById('sig-filter');
+if (seg) {
+  seg.addEventListener('click', function(e) {
+    if (e.target.tagName !== 'SPAN') return;
+    var kids = seg.querySelectorAll('span');
+    for (var k = 0; k < kids.length; k++) kids[k].classList.remove('on');
+    e.target.classList.add('on');
+  });
+}
+function toggleReview() {
+  document.getElementById('review').classList.toggle('open');
+}
+function toggleGray() {
+  document.body.classList.toggle('gray', document.getElementById('grayToggle').checked);
+}
+function setState(name) {
+  var blocks = document.querySelectorAll('#page-signals .state-block');
+  for (var i = 0; i < blocks.length; i++) {
+    blocks[i].classList.toggle('on', blocks[i].id === 'sig-' + name);
+  }
+}
+</script>
+</body>
+</html>
