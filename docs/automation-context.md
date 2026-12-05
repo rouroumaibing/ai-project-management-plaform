@@ -20,7 +20,7 @@
 | `make verify` | 质量门三件套（build + vet + test 8 包含进程内 e2e，DSN 自动注入） |
 | `make smoke` | 真实进程端到端冒烟（5 服务 + 全链路断言，幂等可重跑） |
 | `docker exec ledger-db psql -U postgres -d ledger -Atc "select * from verify_audit_chain();"` | 手工校验审计哈希链 |
-| `python3 scripts/check_hardcoded_values.py .` | 写死值核对（internal/ 业务代码应零命中；compose/flag/smoke 的 infra 缺省属正确归属） |
+| 写死值核对 | internal/ 业务代码应零命中；compose/flag/smoke 的 infra 缺省属正确归属。随 automation-task-execution skill 分发的 `check_hardcoded_values.py` 不在本仓库，仓库内无此脚本，改人工核对（`grep -rn 'postgres://\|127.0.0.1' internal/` 应为零命中） |
 
 ## 踩坑条目
 
@@ -41,6 +41,9 @@
 | 幂等 | 信号 Scan 重跑返回 0（幂等键撞上轮数据） | 「返回新建数」语义在重跑场景语义崩坏 | 改为「返回检测到的信号 id（新建或既有）」 | 根因修复 | 2026-12-05 |
 | 工具 | pnpm install 稳定报 `[ERR_PNPM_EIO] [symlinkAllModules] No such file or directory`（清理 node_modules、hoisted linker 均复现）；npm install 同工程一次通过 | pnpm 链接阶段与本机执行环境不兼容（具体系统调用未定位） | 前端统一用 npm（package-lock.json 提交）；Makefile fe-install 用 npm | 临时 workaround | 2026-12-05 |
 | 环境 | Node 22 下 `vite --port 5173` 缺省只监听 `[::1]`（IPv6），`curl http://127.0.0.1:5173` 不通（000），`http://localhost:5173` 通 | vite server.host 缺省 localhost，Node 解析为 IPv6 | vite.config.ts 显式 `server.host: '127.0.0.1'`；脚本探活统一用 127.0.0.1 | 根因修复 | 2026-12-05 |
+| 库 | `PgConn().Exec(...).Close()` 只返回 `error`，不是 `(result, error)`，按后者写会编译失败 | pgx v5 MultiResultReader API 面 | `if err := ...Exec(ctx, sql).Close(); err != nil`；编译前先对照已有调用点 | 根因修复 | 2026-12-05 |
+| 环境 | 新会话里 `make db-up` 报 docker socket 不存在 | Docker Desktop 跨会话被退出，compose 无法连 daemon | `open -a Docker` 后等 socket 出现（有界循环探测），再 `make db-up`；不要重试 compose | 根因修复 | 2026-12-05 |
+| 安全 | PM 不带 `project` 参数时可查到全部项目（与 C6 矩阵矛盾） | 裁剪谓词只在显式 project 时校验 | queryAllowed 始终按白名单逐行过滤；白名单空 = 零可见；回归 S5 + smoke 两端点断言 | 根因修复 | 2026-12-05 |
 
 ## 禁止事项
 

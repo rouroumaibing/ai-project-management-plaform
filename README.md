@@ -1,0 +1,60 @@
+# AI 原生项目管理平台（孵化期）
+
+多来源项目事实的**记录 / 呈现 / 同步**平台：把 tracker、表格、邮件等来源的事实收敛到追加写账本，
+经唯一语义出口按可见性裁剪后呈现，并对矛盾 / 陈旧 / 过程事实生成信号。
+**平台零内嵌 LLM**（DEC-6）；AI 作为外部 agent 经 MCP 消费数据。
+
+## 快速上手
+
+```bash
+make db-up          # PostgreSQL 18 @127.0.0.1:5433（docker compose）
+make verify         # go build + go vet + go test（需 LEDGER_DSN/LEDGER_APP_DSN，见 Makefile）
+make smoke          # 六服务真实进程端到端冒烟
+make fe-install && make fe-verify && make smoke-fe   # 前端安装/类型检查+构建/分离链路冒烟
+cd frontend && npm run dev                            # http://127.0.0.1:5173
+```
+
+长命令一律后台运行 + 日志落盘（前台 `make smoke` 曾两次 300s 超时，后台实际 2–3s 完成）。
+
+## M 编号 ↔ 代码 ↔ 设计文档
+
+M 编号是**设计里程碑**，不是目录名；实现按依赖顺序 M1→M7，迭代节奏见 `docs/design/plan.md`（DEC-7）。
+
+| 里程碑 | 设计文档 | 代码位置 | 服务 |
+|---|---|---|---|
+| M0a/M1 账本与存储 | `docs/design/modules/m1-ledger.md` | `internal/ledger/`（含 migrations、config） | —（库） |
+| M0b/M2 Connector 与身份映射 | `m2-connector.md` | `internal/connector/` | `cmd/connectord` :8081 |
+| M3 语义层（唯一出口） | `m3-semantic-layer.md` | `internal/semantic/` | `cmd/semanticd` :8082 |
+| M4 信号引擎 | `m4-signal-engine.md` | `internal/signal/` | `cmd/signald` :8083 |
+| M5 动作层（Loop Controller） | `m5-action-layer.md` | `internal/action/` | `cmd/actiond` :8084 |
+| M6 MCP 服务 | `m6-mcp.md` | `internal/mcpserver/` | `cmd/mcpd`（stdio） |
+| M7 Spec 看板 | `m7-spec-dashboard.md` | `internal/spec/` + `frontend/` | `cmd/dashboardd` :8086（纯 API 网关） |
+
+前端 `frontend/`（Vite + Vue3 + TS）独立部署；契约见 `docs/api.md`，SSR `/render` 保留在服务端。
+
+## 术语速查（完整定义见 `docs/design/modules/README.md`）
+
+| 术语 | 一句话 |
+|---|---|
+| 信封 / 实体 | 所有实体共有的字段集；核心五实体 = requirement/task/risk/issue/initiative（+ signal） |
+| trust / status | 信封字段：来源可信度 / 业务状态；signal 的 status 与偏差 **state** 不是同一个状态机 |
+| 盲区 | 来源数据超新鲜度阈值：只标记残缺事实，不造风险、不触达 |
+| 偏差对象 | 期望状态规则被违反后产生，有独立生命周期（open→…→resolved/stale） |
+| 触达 | Loop Controller 的动作统一叫法；「报警」只指 connector 运维健康报警 |
+| 可行动率 | 需要人调查/缓解/升级/决策的触达占比（收到不算处置） |
+| 展示值 / 原值 | 多来源冲突时选展示值，各来源原值 + as-of 永久保留，不静默裁决 |
+
+## 文档与证据索引
+
+- 愿景 / 设计 / 规划：`docs/design/vision.md`、`design.md`、`plan.md`（v0.5，三轮评审后基线）
+- UI：`docs/design/ui/`（PRD/DRD + 历史原型 HTML——**设计交付物，运行实现以 `frontend/` 为准**）
+- API 契约：`docs/api.md`；自动化环境与踩坑：`docs/automation-context.md`
+- 代码库复盘：`docs/review-2026-12-05.md`（架构包袱 / 接手成本 / 卡顿 / 返工根因）
+- `probes/` = 探索记录与证据脚本，**不参与构建**（WORM 探针、MCP 探针、各阶段执行方案）
+
+## 安全硬约束（不得为图方便关闭）
+
+- 语义层是唯一数据出口；PM 查询按 `X-Caller-Projects` 白名单裁剪，白名单为空 = 零可见
+- 账本追加写：WORM 双层（触发器 + 哈希链 + 库外锚定）；审计事件不可改删
+- `writeToolsEnabled=false`、`shadow=true`：MCP 写操作与真实触达的硬 gate
+- 数据不出域：平台零内嵌 LLM；外部 agent 仅经 MCP，出口合规确认前不开放

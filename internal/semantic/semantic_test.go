@@ -181,6 +181,46 @@ func TestMetrics_RegisterAggregateAndUnknown(t *testing.T) {
 
 // S4：口径回归——注册指标的定义与 golden 对照，改错表达式会被本测试拦截（契约 §3 取舍 2）。
 // golden 文件是唯一允许修改口径的入口：先改 testdata/metrics.golden.json，再改注册处。
+// S5：C2 回归——pm 不带 project 过滤时只返回白名单项目；白名单为空 = 零可见。
+// 期望值来源：docs/api.md「PM 级需提供 X-Caller-Projects」+ design.md C6 可见性矩阵。
+func TestQuery_PMWithoutProjectScopedToWhitelist(t *testing.T) {
+	ctx := context.Background()
+	mine := "proj-s5-mine-" + fmt.Sprint(time.Now().UnixNano())
+	other := "proj-s5-other-" + fmt.Sprint(time.Now().UnixNano())
+	want := seedEntity(t, "s5", mine, "risk", "open", "u-pm", "S0")
+	deny := seedEntity(t, "s5", other, "risk", "open", "u-pm", "S0")
+
+	eng := NewEngine(store)
+	pm := Caller{User: "u-pm", Role: RolePM, Projects: []string{mine}}
+	rows, err := eng.Query(ctx, pm, ledger.EntityFilter{Type: "risk"})
+	if err != nil {
+		t.Fatalf("query without project: %v", err)
+	}
+	sawWant, sawDeny := false, false
+	for _, r := range rows {
+		switch r.ID {
+		case want.ID:
+			sawWant = true
+		case deny.ID:
+			sawDeny = true
+		}
+	}
+	if !sawWant {
+		t.Fatal("pm must see whitelisted project rows without explicit project filter")
+	}
+	if sawDeny {
+		t.Fatal("pm must NOT see out-of-scope project rows without explicit project filter")
+	}
+
+	rows, err = eng.Query(ctx, Caller{User: "u-pm", Role: RolePM}, ledger.EntityFilter{Type: "risk"})
+	if err != nil {
+		t.Fatalf("query with empty whitelist: %v", err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("pm with empty whitelist must see zero rows, got %d", len(rows))
+	}
+}
+
 func TestMetrics_GoldenRegression(t *testing.T) {
 	eng := NewEngine(store)
 	canon := []Metric{

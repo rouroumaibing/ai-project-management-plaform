@@ -47,7 +47,7 @@ func main() {
 	// 服务端渲染入口（Spec → HTML；权限切片随 header 调用者）
 	http.Handle("/render", cors(*corsOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// v0 内置示例 Spec；M1 起 Spec 经 Git 管理
-		html, err := specEng.Render(r.Context(), callerOf(r), sampleSpec())
+		html, err := specEng.Render(r.Context(), semantic.CallerFromRequest(r, semantic.RolePM), sampleSpec())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -100,18 +100,6 @@ func cors(allowed string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func callerOf(r *http.Request) semantic.Caller {
-	role := r.Header.Get("X-Caller-Role")
-	if role == "" {
-		role = semantic.RolePM
-	}
-	projects := []string{}
-	if p := r.URL.Query().Get("project"); p != "" {
-		projects = append(projects, p)
-	}
-	return semantic.Caller{User: r.Header.Get("X-Caller-User"), Role: role, Projects: projects}
 }
 
 func sampleSpec() spec.Spec {

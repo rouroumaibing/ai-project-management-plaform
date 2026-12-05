@@ -1,4 +1,5 @@
-// semanticd 是 M3 语义层服务：唯一查询出口。身份经 header 注入（v0，DEC 假设 D1）。
+// semanticd 是 M3 语义层服务：唯一查询出口。身份经 header 注入（v0，DEC 假设 D1），
+// 解析统一走 semantic.CallerFromRequest（docs/api.md 契约）。
 package main
 
 import (
@@ -8,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/ledger"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/semantic"
@@ -36,16 +36,9 @@ func main() {
 		ExtSeverity: []string{"S0", "S1"}, Description: "开放的高/严重风险数",
 	})
 
+	// 缺省角色取最小权限 PM（无 header + 无白名单 = 零可见），避免身份缺失时越权。
 	callerOf := func(r *http.Request) semantic.Caller {
-		projects := []string{}
-		if p := r.Header.Get("X-Caller-Projects"); p != "" {
-			projects = strings.Split(p, ",")
-		}
-		return semantic.Caller{
-			User:     r.Header.Get("X-Caller-User"),
-			Role:     r.Header.Get("X-Caller-Role"),
-			Projects: projects,
-		}
+		return semantic.CallerFromRequest(r, semantic.RolePM)
 	}
 
 	http.HandleFunc("/api/entities", func(w http.ResponseWriter, r *http.Request) {

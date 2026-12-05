@@ -49,19 +49,27 @@ func (e *Engine) Query(ctx context.Context, caller Caller, f ledger.EntityFilter
 }
 
 // queryAllowed 执行 scope 裁剪：pm 只能查自己 Projects 内的项目。
+// 显式 project 越权 = 空结果 + 审计（防探测）；不带 project 时按白名单逐行过滤，
+// 白名单为空 = 零可见项目（docs/api.md：PM 级需提供 X-Caller-Projects）。
 func (e *Engine) queryAllowed(ctx context.Context, caller Caller, f ledger.EntityFilter) ([]ledger.EntityRow, error) {
-	if caller.Role == RolePM && f.Project != "" {
-		if !contains(caller.Projects, f.Project) {
-			// 越权：空结果 + 审计；错误不外泄细节（防探测）
-			e.auditDenied(ctx, caller, f, "project_not_in_scope")
-			return nil, nil
-		}
+	if caller.Role == RolePM && f.Project != "" && !contains(caller.Projects, f.Project) {
+		e.auditDenied(ctx, caller, f, "project_not_in_scope")
+		return nil, nil
 	}
 	rows, err := e.store.QueryEntities(ctx, f)
 	if err != nil {
 		return nil, fmt.Errorf("semantic query: %w", err)
 	}
-	return rows, nil
+	if caller.Role != RolePM {
+		return rows, nil
+	}
+	allowed := make([]ledger.EntityRow, 0, len(rows))
+	for _, r := range rows {
+		if contains(caller.Projects, r.ScopeProject) {
+			allowed = append(allowed, r)
+		}
+	}
+	return allowed, nil
 }
 
 // mask 按角色遮蔽个人层字段（C6：可见性随层级递减）。
@@ -102,7 +110,7 @@ func contains(list []string, v string) bool {
 type Metric struct {
 	Name        string   `json:"name"`
 	EntityType  string   `json:"entity_type"`
-	Statuses    []string `json:"statuses,omitempty"`    // 空 = 不过滤
+	Statuses    []string `json:"statuses,omitempty"`     // 空 = 不过滤
 	ExtSeverity []string `json:"ext_severity,omitempty"` // 空 = 不过滤（severity 在 ext JSONB）
 	Description string   `json:"description"`
 }
@@ -144,7 +152,7 @@ func (e *Engine) Aggregate(ctx context.Context, caller Caller, metricName, proje
 		if len(m.Statuses) > 0 && !contains(m.Statuses, r.Status) {
 			continue
 		}
-		if len(m.ExtSeverity) > 0 && !contains(m.ExtSeverity, fmt.Sprintf("%v", r.Ext["severity"])) {
+		if len(m.ExtSeverity) > 0 && !contains(m.ExtSeverity, ledger.SeverityOf(r.Ext)) {
 			continue
 		}
 		count++

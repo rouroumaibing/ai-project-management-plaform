@@ -22,18 +22,9 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-// Migrate 执行动作层建表（pgconn 简单协议多语句单事务）。
+// Migrate 经账本统一版本表执行动作层建表（版本 10，与 ledger 共用 advisory lock(722)）。
 func (s *Store) Migrate(ctx context.Context) error {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire: %w", err)
-	}
-	defer conn.Release()
-	mr := conn.Conn().PgConn().Exec(ctx, migrationSQL)
-	if err := mr.Close(); err != nil {
-		return fmt.Errorf("migrate action: %w", err)
-	}
-	return nil
+	return ledger.ApplyMigration(ctx, s.pool, 10, migrationSQL)
 }
 
 // NewStore 构造（pool 由账本层共享：ledgerStore.Pool()）。
@@ -45,11 +36,11 @@ func NewStore(pool *pgxpool.Pool) *Store {
 
 // Rule 是期望状态规则：EntityType 的实体若 ext 缺少 Required 字段（且 severity 命中 SeverityOfInterest）即偏差。
 type Rule struct {
-	ID                string   `json:"id"`
-	EntityType        string   `json:"entity_type"`
-	RequiredExtFields []string `json:"required_ext_fields"`
+	ID                 string   `json:"id"`
+	EntityType         string   `json:"entity_type"`
+	RequiredExtFields  []string `json:"required_ext_fields"`
 	SeverityOfInterest []string `json:"severity_of_interest,omitempty"` // 空 = 全部 severity
-	Description       string   `json:"description"`
+	Description        string   `json:"description"`
 }
 
 // violated 判断实体是否违反规则（纯函数）。
@@ -58,7 +49,7 @@ func (r Rule) violated(status string, ext map[string]any) (bool, string) {
 		return false, ""
 	}
 	if len(r.SeverityOfInterest) > 0 {
-		sev, _ := ext["severity"].(string)
+		sev := ledger.SeverityOf(ext)
 		if !containsStr(r.SeverityOfInterest, sev) {
 			return false, ""
 		}
@@ -117,23 +108,23 @@ type KV struct {
 
 // Touchpoint 是一条触达记录（v0 全部 shadow=true，零真实发送）。
 type Touchpoint struct {
-	ID          int64  `json:"id"`
-	DeviationID int64  `json:"deviation_id"`
-	Recipient   string `json:"recipient"`
-	Level       string `json:"level"`
-	Contaminated bool  `json:"contaminated"`
-	Shadow      bool   `json:"shadow"`
-	Projection  []KV   `json:"projection"`
-	CreatedAt   time.Time `json:"created_at"`
+	ID           int64     `json:"id"`
+	DeviationID  int64     `json:"deviation_id"`
+	Recipient    string    `json:"recipient"`
+	Level        string    `json:"level"`
+	Contaminated bool      `json:"contaminated"`
+	Shadow       bool      `json:"shadow"`
+	Projection   []KV      `json:"projection"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // ---------- 引擎 ----------
 
 // Engine 是动作层引擎。
 type Engine struct {
-	store *Store
+	store  *Store
 	ledger *ledger.Store
-	rules []Rule
+	rules  []Rule
 }
 
 // NewEngine 构造。

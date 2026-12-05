@@ -119,7 +119,7 @@ func (e *Engine) Render(ctx context.Context, caller semantic.Caller, s Spec) (st
 			b.WriteString(fmt.Sprintf("<div class='card'><h2>%s</h2>", escape(c.Title)))
 			shown := 0
 			for _, sig := range sigs {
-				kind, _ := sig.Ext["kind"].(string)
+				kind := ledger.KindOf(sig.Ext)
 				if c.Kind != "" && kind != c.Kind {
 					continue
 				}
