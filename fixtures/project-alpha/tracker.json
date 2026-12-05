@@ -1,0 +1,41 @@
+{
+  "source_system": "tracker",
+  "records": [
+    {
+      "source_ref": "REQ-101",
+      "entity_type": "requirement",
+      "title": "登录模块重构",
+      "status": "in_progress",
+      "owner_alias": "张三",
+      "scope_project": "project-alpha",
+      "ext": { "target_date": "2026-12-20", "iteration": "I1" }
+    },
+    {
+      "source_ref": "TSK-201",
+      "entity_type": "task",
+      "title": "登录表单校验",
+      "status": "done",
+      "owner_alias": "李四",
+      "scope_project": "project-alpha",
+      "ext": { "target_date": "2026-12-10" }
+    },
+    {
+      "source_ref": "TSK-202",
+      "entity_type": "task",
+      "title": "会话超时处理",
+      "status": "in_progress",
+      "owner_alias": "王五",
+      "scope_project": "project-alpha",
+      "ext": {}
+    },
+    {
+      "source_ref": "SEC-900",
+      "entity_type": "risk",
+      "title": "第三方登录证书过期",
+      "status": "open",
+      "owner_alias": "张三",
+      "scope_project": "project-alpha",
+      "ext": { "severity": "S0" }
+    }
+  ]
+}

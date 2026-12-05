@@ -1,0 +1,9 @@
+[
+  {
+    "name": "risks_open_s0s1",
+    "entity_type": "risk",
+    "statuses": ["open"],
+    "ext_severity": ["S0", "S1"],
+    "description": "开放的高/严重风险数"
+  }
+]

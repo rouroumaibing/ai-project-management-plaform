@@ -1,0 +1,11 @@
+{
+  "identities": [
+    { "alias": "张三", "user_ref": "u-zhangsan", "source_system": "tracker", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "张三", "user_ref": "u-zhangsan", "source_system": "sheet", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "李四", "user_ref": "u-lisi", "source_system": "tracker", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "王五", "user_ref": "u-wangwu", "source_system": "tracker", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "赵六", "user_ref": "u-zhaoliu", "source_system": "sheet", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "陈七", "user_ref": "u-chen", "source_system": "sheet", "confidence": 1.0, "state": "confirmed" },
+    { "alias": "陈七", "user_ref": "u-chen-alt", "source_system": "tracker", "confidence": 0.3, "state": "conflict" }
+  ]
+}

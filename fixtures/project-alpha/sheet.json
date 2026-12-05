@@ -1,0 +1,50 @@
+{
+  "source_system": "sheet",
+  "records": [
+    {
+      "source_ref": "ROW-12",
+      "entity_type": "requirement",
+      "title": "登录模块重构",
+      "status": "in_progress",
+      "owner_alias": "张三",
+      "scope_project": "project-alpha",
+      "ext": { "target_date": "2027-01-15", "iteration": "I1" }
+    },
+    {
+      "source_ref": "ROW-13",
+      "entity_type": "risk",
+      "title": "第三方登录证书过期",
+      "status": "open",
+      "owner_alias": "张三",
+      "scope_project": "project-alpha",
+      "ext": { "severity": "S1" }
+    },
+    {
+      "source_ref": "ROW-14",
+      "entity_type": "task",
+      "title": "数据迁移脚本",
+      "status": "in_progress",
+      "owner_alias": "赵六",
+      "scope_project": "project-alpha",
+      "ext": {}
+    },
+    {
+      "source_ref": "ROW-15",
+      "entity_type": "task",
+      "title": "外部协作任务",
+      "status": "in_progress",
+      "owner_alias": "外部人员",
+      "scope_project": "__unmapped__",
+      "ext": {}
+    },
+    {
+      "source_ref": "ROW-16",
+      "entity_type": "task",
+      "title": "身份冲突任务",
+      "status": "in_progress",
+      "owner_alias": "陈七",
+      "scope_project": "project-alpha",
+      "ext": {}
+    }
+  ]
+}

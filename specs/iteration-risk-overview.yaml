@@ -1,0 +1,12 @@
+# 示例 Spec：迭代风险总览（Spec 只能引用已注册指标；权限切片在语义层完成）
+title: 项目 Alpha 迭代风险总览
+project: project-alpha
+components:
+  - type: metric_card
+    title: 开放高风险（S0/S1）
+    metric: risks_open_s0s1
+  - type: signal_list
+    title: 矛盾信号
+    kind: contradiction
+  - type: signal_list
+    title: 全部信号
