@@ -1,6 +1,6 @@
 // Package mcpserver 实现 M6：外部 Agent 唯一出口。
 // 工具是语义层的薄封装（不开第二条查询路径）；返回字段带 untrusted/freshness 标注；
-// 写工具注册位存在但 v0 关闭（契约 取舍2）；身份为启动参数注入（DEC 假设 D1）。
+// 写工具注册位存在但 v0 关闭（契约 取舍2）；身份为实例 .env 凭证经平台认证交换所得（gate #7）。
 package mcpserver
 
 import (
@@ -22,7 +22,7 @@ type FreshnessFunc func(project string) string
 type Deps struct {
 	Store     *ledger.Store
 	Semantic  *semantic.Engine
-	Caller    semantic.Caller // 启动参数身份（per-user OAuth 归 v1）
+	Caller    semantic.Caller // 平台认证交换所得身份（一份 MCP 实例凭证 = 一个 user）
 	Freshness FreshnessFunc   // 可为 nil → "unknown"
 }
 

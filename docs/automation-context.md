@@ -44,6 +44,10 @@
 | 库 | `PgConn().Exec(...).Close()` 只返回 `error`，不是 `(result, error)`，按后者写会编译失败 | pgx v5 MultiResultReader API 面 | `if err := ...Exec(ctx, sql).Close(); err != nil`；编译前先对照已有调用点 | 根因修复 | 2026-12-05 |
 | 环境 | 新会话里 `make db-up` 报 docker socket 不存在 | Docker Desktop 跨会话被退出，compose 无法连 daemon | `open -a Docker` 后等 socket 出现（有界循环探测），再 `make db-up`；不要重试 compose | 根因修复 | 2026-12-05 |
 | 安全 | PM 不带 `project` 参数时可查到全部项目（与 C6 矩阵矛盾） | 裁剪谓词只在显式 project 时校验 | queryAllowed 始终按白名单逐行过滤；白名单空 = 零可见；回归 S5 + smoke 两端点断言 | 根因修复 | 2026-12-05 |
+| 安全 | dev 主库审计链 seq 806 断链（WORM 篡改探针留下的历史证据），库外锚定在此库上必然拒绝 | 篡改探针与产品校验共用同一个 dev DB | 锚定单测/冒烟改用独立 PG database（建库 + 迁移 + bootstrap 审计事件），主库断链作为证据保留 | 根因修复 | 2026-12-06 |
+| 库 | 用 `search_path=<schema>,public` 做 schema 隔离时，`verify_audit_chain()` 仍解析到 public 版本，读到主库链尾 | SQL 函数解析/绑定与 search_path 的陷阱 | 改为 database 级隔离（DSN 换 Path），不再依赖 search_path | 根因修复 | 2026-12-06 |
+| 工具 | MCP stdio 进程在非 TTY / stdin 关闭时立即退出，用「进程存活」判登录成功会假失败 | stdio transport 生命周期由 stdin 决定 | 探针改为断言认证成功日志 + 错误 token 快速失败 | 根因修复 | 2026-12-06 |
+| 设计 | `.env` 进程级凭证与 per-user 身份看似矛盾 | per-user 意为「每实例一凭证」，不是「每进程多用户」 | `.env` token 经 authd whoami 换平台 Caller；HTTP/MCP 共用一条认证实现，禁止共享 token | 根因修复 | 2026-12-06 |
 
 ## 禁止事项
 

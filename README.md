@@ -9,12 +9,17 @@
 ```bash
 make db-up          # PostgreSQL 18 @127.0.0.1:5433（docker compose）
 make verify         # go build + go vet + go test（需 LEDGER_DSN/LEDGER_APP_DSN，见 Makefile）
-make smoke          # 六服务真实进程端到端冒烟
+make smoke          # 七服务 + anchorctl 真实进程端到端冒烟
 make fe-install && make fe-verify && make smoke-fe   # 前端安装/类型检查+构建/分离链路冒烟
-cd frontend && npm run dev                            # http://127.0.0.1:5173
+cd frontend && npm run dev                            # http://127.0.0.1:5173，输入 dev token 登录
 ```
 
 长命令一律后台运行 + 日志落盘（前台 `make smoke` 曾两次 300s 超时，后台实际 2–3s 完成）。
+
+**认证**：平台经 `authd` 校验个人 token（DB 只存 SHA-256），浏览器只送 `Authorization: Bearer`；
+网关 strip 伪造头后注入可信身份。MCP 每个实例用自己 `cmd/mcpd/.env` 的凭证登录（模板 `.env.example`
+入库，`.env` 被 ignore）；dev token 见 `fixtures/auth-users.json`，**禁止用于生产**。
+`cmd/anchorctl -anchor / -verify` 维护库外审计锚点（本地目录，生产应替换对象存储保留锁）。
 
 ## M 编号 ↔ 代码 ↔ 设计文档
 
@@ -22,12 +27,12 @@ M 编号是**设计里程碑**，不是目录名；实现按依赖顺序 M1→M7
 
 | 里程碑 | 设计文档 | 代码位置 | 服务 |
 |---|---|---|---|
-| M0a/M1 账本与存储 | `docs/design/modules/m1-ledger.md` | `internal/ledger/`（含 migrations、config） | —（库） |
+| M0a/M1 账本与存储 | `docs/design/modules/m1-ledger.md` | `internal/ledger/`（含 migrations、config、锚定） | `cmd/anchorctl`（运维 CLI） |
 | M0b/M2 Connector 与身份映射 | `m2-connector.md` | `internal/connector/` | `cmd/connectord` :8081 |
 | M3 语义层（唯一出口） | `m3-semantic-layer.md` | `internal/semantic/` | `cmd/semanticd` :8082 |
 | M4 信号引擎 | `m4-signal-engine.md` | `internal/signal/` | `cmd/signald` :8083 |
 | M5 动作层（Loop Controller） | `m5-action-layer.md` | `internal/action/` | `cmd/actiond` :8084 |
-| M6 MCP 服务 | `m6-mcp.md` | `internal/mcpserver/` | `cmd/mcpd`（stdio） |
+| M6 MCP 服务 | `m6-mcp.md` | `internal/mcpserver/` + `internal/auth/` | `cmd/mcpd`（stdio）、`cmd/authd` :8087 |
 | M7 Spec 看板 | `m7-spec-dashboard.md` | `internal/spec/` + `frontend/` | `cmd/dashboardd` :8086（纯 API 网关） |
 
 前端 `frontend/`（Vite + Vue3 + TS）独立部署；契约见 `docs/api.md`，SSR `/render` 保留在服务端。
@@ -50,11 +55,13 @@ M 编号是**设计里程碑**，不是目录名；实现按依赖顺序 M1→M7
 - UI：`docs/design/ui/`（PRD/DRD + 历史原型 HTML——**设计交付物，运行实现以 `frontend/` 为准**）
 - API 契约：`docs/api.md`；自动化环境与踩坑：`docs/automation-context.md`
 - 代码库复盘：`docs/review-2026-12-05.md`（架构包袱 / 接手成本 / 卡顿 / 返工根因）
+- 设计缺口与根因：`docs/design/gap-analysis-2026-12-06.md`、`root-cause-cross-domain-analysis.md`
 - `probes/` = 探索记录与证据脚本，**不参与构建**（WORM 探针、MCP 探针、各阶段执行方案）
 
 ## 安全硬约束（不得为图方便关闭）
 
-- 语义层是唯一数据出口；PM 查询按 `X-Caller-Projects` 白名单裁剪，白名单为空 = 零可见
-- 账本追加写：WORM 双层（触发器 + 哈希链 + 库外锚定）；审计事件不可改删
+- 语义层是唯一数据出口；PM 查询按项目白名单裁剪，白名单为空 = 零可见；身份来自平台 token，前端不得伪造
+- 账本追加写三层：应用角色无 DDL + 审计行哈希链 + 库外只追加锚点；审计事件不可改删
+- 个人任务明细访问写日志且被访问人可查；共享凭据一律禁止（MCP 每实例一凭证）
 - `writeToolsEnabled=false`、`shadow=true`：MCP 写操作与真实触达的硬 gate
 - 数据不出域：平台零内嵌 LLM；外部 agent 仅经 MCP，出口合规确认前不开放

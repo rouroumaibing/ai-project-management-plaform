@@ -25,6 +25,9 @@ var extendSQL string
 //go:embed migrations/003_drop_dup_indexes.sql
 var dropDupIndexesSQL string
 
+//go:embed migrations/004_identity.sql
+var identitySQL string
+
 // Entity 是信封必填字段的输入视图（design.md B2）。
 type Entity struct {
 	Type         string // requirement / task / risk / issue / initiative / signal
@@ -105,7 +108,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate bootstrap: %w", err)
 	}
 
-	for i, sqlText := range []string{migrationSQL, extendSQL, dropDupIndexesSQL} {
+	for i, sqlText := range []string{migrationSQL, extendSQL, dropDupIndexesSQL, identitySQL} {
 		version := i + 1
 		var applied bool
 		if err := conn.QueryRow(ctx,

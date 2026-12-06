@@ -1,0 +1,37 @@
+[
+  {
+    "user_id": "u-zhangsan",
+    "role": "pm",
+    "projects": ["project-alpha"],
+    "token": "dev-token-pm-zhangsan-2026",
+    "active": true
+  },
+  {
+    "user_id": "u-dept-lead",
+    "role": "dept_lead",
+    "projects": [],
+    "token": "dev-token-dept-lead-2026",
+    "active": true
+  },
+  {
+    "user_id": "u-exec",
+    "role": "exec",
+    "projects": [],
+    "token": "dev-token-exec-2026",
+    "active": true
+  },
+  {
+    "user_id": "u-lisi",
+    "role": "pm",
+    "projects": ["project-alpha"],
+    "token": "dev-token-lisi-2026",
+    "active": true
+  },
+  {
+    "user_id": "u-pm-noscope",
+    "role": "pm",
+    "projects": [],
+    "token": "dev-token-pm-noscope-2026",
+    "active": true
+  }
+]

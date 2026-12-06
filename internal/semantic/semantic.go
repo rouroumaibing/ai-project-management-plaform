@@ -40,12 +40,17 @@ func NewEngine(store *ledger.Store) *Engine {
 }
 
 // Query 按 C6 矩阵返回裁剪后的实体行。越权 = 空结果 + 审计（防权限探测，契约 §3）。
+// 最终返回的个人任务明细必须写访问日志（C6 ⑤）；审计写失败即查询失败，不留无审计的访问。
 func (e *Engine) Query(ctx context.Context, caller Caller, f ledger.EntityFilter) ([]ledger.EntityRow, error) {
 	rows, err := e.queryAllowed(ctx, caller, f)
 	if err != nil {
 		return nil, err
 	}
-	return e.mask(caller, rows), nil
+	out := e.mask(caller, rows)
+	if err := e.logPersonalAccess(ctx, caller, out); err != nil {
+		return nil, fmt.Errorf("semantic access audit: %w", err)
+	}
+	return out, nil
 }
 
 // queryAllowed 执行 scope 裁剪：pm 只能查自己 Projects 内的项目。
@@ -93,6 +98,35 @@ func (e *Engine) auditDenied(ctx context.Context, caller Caller, f ledger.Entity
 		"user": caller.User, "role": caller.Role, "project": f.Project, "reason": reason,
 	})
 	_ = e.store.AppendAuditEvent(ctx, caller.User, "semantic_denied", "", string(payload))
+}
+
+// ErrForbidden 表示访问日志只许被访问人本人查询。
+var ErrForbidden = fmt.Errorf("forbidden: access log visible only to the subject")
+
+// logPersonalAccess 为最终返回给调用者的每条个人任务明细写访问日志（C6 ⑤）。
+// 只有能看到个人层的 PM 身份会产生记录；越级用户的 owner 已被 mask，不构成访问。
+func (e *Engine) logPersonalAccess(ctx context.Context, caller Caller, rows []ledger.EntityRow) error {
+	if caller.Role != RolePM || caller.User == "" {
+		return nil
+	}
+	for _, r := range rows {
+		if r.Type != "task" || r.Owner == "" || r.Owner == "masked" {
+			continue
+		}
+		if err := e.store.LogPersonalAccess(ctx, caller.User, caller.Role, r.Owner,
+			r.ID, r.ScopeProject, "personal_task_detail"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PersonalAccessFor 只允许被访问人查自己的记录（医疗病历式审计，C6 ⑤）。
+func (e *Engine) PersonalAccessFor(ctx context.Context, caller Caller, subject string) ([]ledger.PersonalAccess, error) {
+	if subject == "" || caller.User != subject {
+		return nil, ErrForbidden
+	}
+	return e.store.PersonalAccessFor(ctx, subject)
 }
 
 func contains(list []string, v string) bool {

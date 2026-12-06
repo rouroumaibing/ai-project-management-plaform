@@ -13,6 +13,7 @@ export default defineConfig({
     host: '127.0.0.1',
     proxy: {
       '/api': gateway,
+      '/auth': gateway,
       '/connect': gateway,
       '/render': gateway,
     },

@@ -61,6 +61,15 @@ func main() {
 	http.HandleFunc("/api/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, map[string]any{"metrics": eng.RegisteredMetrics()}, nil)
 	})
+	// 个人层访问日志：只允许 subject 本人查（C6 ⑤）；他人请求 403，不泄漏存在性。
+	http.HandleFunc("/api/access-log", func(w http.ResponseWriter, r *http.Request) {
+		rows, err := eng.PersonalAccessFor(r.Context(), callerOf(r), r.URL.Query().Get("subject"))
+		if err == semantic.ErrForbidden {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		writeJSON(w, rows, err)
+	})
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})
