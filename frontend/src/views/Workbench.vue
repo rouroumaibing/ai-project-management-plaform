@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { jget, type EntityRow, type MetricResp, type BlindspotsResp } from '../api'
+import { jget, isUntrusted, type EntityRow, type MetricResp, type BlindspotsResp } from '../api'
+import { usePolling } from '../polling'
 
+const project = 'project-alpha'
 const metric = ref<MetricResp | null>(null)
 const blind = ref<string[]>([])
 const signals = ref<EntityRow[]>([])
@@ -15,13 +17,13 @@ function esc(s: unknown): string {
   return d.innerHTML
 }
 
-onMounted(async () => {
+async function load(): Promise<void> {
   try {
     const [m, b, sigs, ents] = await Promise.all([
-      jget<MetricResp>('/api/metric?name=risks_open_s0s1&project=project-alpha'),
+      jget<MetricResp>(`/api/metric?name=risks_open_s0s1&project=${project}`),
       jget<BlindspotsResp>('/connect/blindspots'),
-      jget<EntityRow[]>('/api/signals?project=project-alpha'),
-      jget<EntityRow[]>('/api/entities?project=project-alpha&type=risk'),
+      jget<EntityRow[]>(`/api/signals?project=${project}`),
+      jget<EntityRow[]>(`/api/entities?project=${project}&type=risk`),
     ])
     metric.value = m
     blind.value = b.blind_spots || []
@@ -32,7 +34,11 @@ onMounted(async () => {
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
   }
-})
+}
+
+// 只轮询列表页；详情/看板不刷新，避免覆盖用户正在看的证据回放。
+const polling = usePolling(load)
+onMounted(() => { void load(); polling.start() })
 </script>
 
 <template>
@@ -53,7 +59,10 @@ onMounted(async () => {
       <thead><tr><th>标题</th><th>严重度</th><th>状态</th><th>来源</th></tr></thead>
       <tbody>
         <tr v-for="r in risks.slice(0, 8)" :key="r.id">
-          <td>{{ r.title }}</td>
+          <td>
+            <RouterLink :to="`/entities/${r.id}?project=${project}`">{{ r.title }}</RouterLink>
+            <span v-if="isUntrusted(r)" class="untrusted" title="来源冲突/陈旧/受污染">⚠</span>
+          </td>
           <td><span v-if="r.ext?.severity" class="sev" :class="r.ext.severity as string">{{ r.ext.severity }}</span></td>
           <td>{{ r.status }}</td>
           <td>{{ r.source_system }}</td>
@@ -69,7 +78,10 @@ onMounted(async () => {
       <tbody>
         <tr v-for="s in signals.slice(0, 8)" :key="s.id">
           <td><span class="kind">{{ s.ext?.kind ?? '' }}</span></td>
-          <td>{{ s.title }}</td>
+          <td>
+            <RouterLink :to="`/entities/${s.id}?project=${project}`">{{ s.title }}</RouterLink>
+            <span v-if="isUntrusted(s)" class="untrusted" title="来源冲突/陈旧/受污染">⚠</span>
+          </td>
           <td>{{ s.status }}</td>
         </tr>
         <tr v-if="loaded && !signals.length"><td colspan="3" class="empty">（无信号）</td></tr>
@@ -90,4 +102,5 @@ section h2{margin:0 0 12px;font-size:14px;color:var(--ink)}
 .sev{display:inline-block;padding:0 8px;border-radius:3px;font-size:12px;font-weight:600}
 .sev.S0{background:#ff5630;color:#fff}.sev.S1{background:#ff8b00;color:#fff}
 .sev.S2{background:#fffae6;color:#7a5d00}.sev.S3{background:#ebecf0;color:var(--sub)}
+.untrusted{color:#bf2600;font-size:12px;margin-left:4px}
 </style>

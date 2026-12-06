@@ -21,9 +21,11 @@ const (
 
 // signal 生命周期状态（信封 status 承载）。
 const (
-	SigNew       = "new"
-	SigConfirmed = "confirmed"
-	SigDismissed = "dismissed"
+	SigNew         = "new"
+	SigTriaged     = "triaged"
+	SigConfirmed   = "confirmed"
+	SigDismissed   = "dismissed"
+	SigStaleFrozen = "stale_frozen"
 )
 
 // DismissReasons 是驳回词表（design.md D1 子集，借鉴药物警戒「非信号附理由」）。
@@ -177,6 +179,58 @@ func (e *Engine) Scan(ctx context.Context, actor, project string) ([]string, err
 // ErrInvalidTransition 信号状态机非法迁移。
 var ErrInvalidTransition = fmt.Errorf("invalid signal transition")
 
+// TriageSignal 认领/打开信号：new → triaged；重复认领幂等。
+// 设计纪律：未 triage 的信号不得进入确认/驳回入口（m4-signal-engine.md §3）。
+func (e *Engine) TriageSignal(ctx context.Context, actor, signalID string) error {
+	sig, err := e.loadSignal(ctx, signalID)
+	if err != nil {
+		return err
+	}
+	switch sig.Status {
+	case SigTriaged:
+		return nil
+	case SigNew:
+		return e.setSignalExt(ctx, actor, sig, nil, SigTriaged)
+	default:
+		return fmt.Errorf("%w: cannot triage signal in status %s", ErrInvalidTransition, sig.Status)
+	}
+}
+
+// FreezeSignal 证据来源进入盲区：冻结既有信号，禁止假确认/假驳回。
+func (e *Engine) FreezeSignal(ctx context.Context, actor, signalID, source string) error {
+	sig, err := e.loadSignal(ctx, signalID)
+	if err != nil {
+		return err
+	}
+	switch sig.Status {
+	case SigStaleFrozen:
+		return nil
+	case SigNew, SigTriaged:
+		return e.setSignalExt(ctx, actor, sig, map[string]any{
+			"frozen_source": source,
+			"frozen_at":     e.now().UTC().Format(time.RFC3339),
+		}, SigStaleFrozen)
+	default:
+		return fmt.Errorf("%w: cannot freeze signal in status %s", ErrInvalidTransition, sig.Status)
+	}
+}
+
+// ResumeSignal 来源恢复同步：stale_frozen → new，重新进入分诊队列。
+func (e *Engine) ResumeSignal(ctx context.Context, actor, signalID string) error {
+	sig, err := e.loadSignal(ctx, signalID)
+	if err != nil {
+		return err
+	}
+	switch sig.Status {
+	case SigNew:
+		return nil
+	case SigStaleFrozen:
+		return e.setSignalExt(ctx, actor, sig, map[string]any{"resumed_at": e.now().UTC().Format(time.RFC3339)}, SigNew)
+	default:
+		return fmt.Errorf("%w: cannot resume signal in status %s", ErrInvalidTransition, sig.Status)
+	}
+}
+
 // ConfirmSignal 分诊确认：生成 risk/issue 并双向挂链（signal.ext.confirmed_as ↔ risk.ext.origin_signal）。
 // 幂等：已确认的信号返回既有 risk id。
 func (e *Engine) ConfirmSignal(ctx context.Context, actor, signalID, asType string) (string, error) {
@@ -190,8 +244,8 @@ func (e *Engine) ConfirmSignal(ctx context.Context, actor, signalID, asType stri
 	if existing, ok := sig.Ext["confirmed_as"]; ok {
 		return fmt.Sprintf("%v", existing), nil // 幂等
 	}
-	if sig.Status == SigDismissed {
-		return "", fmt.Errorf("%w: dismissed signal cannot be confirmed", ErrInvalidTransition)
+	if sig.Status != SigTriaged {
+		return "", fmt.Errorf("%w: signal must be triaged before confirm (status=%s)", ErrInvalidTransition, sig.Status)
 	}
 
 	evid, _ := json.Marshal(sig.Ext[ledger.ExtEvidence])
@@ -224,8 +278,8 @@ func (e *Engine) DismissSignal(ctx context.Context, actor, signalID, reason, not
 	if err != nil {
 		return err
 	}
-	if sig.Status == SigConfirmed {
-		return fmt.Errorf("%w: confirmed signal cannot be dismissed", ErrInvalidTransition)
+	if sig.Status != SigTriaged {
+		return fmt.Errorf("%w: signal must be triaged before dismiss (status=%s)", ErrInvalidTransition, sig.Status)
 	}
 	return e.setSignalExt(ctx, actor, sig, map[string]any{
 		"dismiss_reason": reason, "dismiss_note": note,
@@ -266,8 +320,15 @@ func (e *Engine) setSignalExt(ctx context.Context, actor string, sig *ledger.Ent
 	}
 	payload, _ := json.Marshal(map[string]string{"signal": sig.ID, "to": newStatus})
 	action := "signal_confirm"
-	if newStatus == SigDismissed {
+	switch newStatus {
+	case SigDismissed:
 		action = "signal_dismiss"
+	case SigTriaged:
+		action = "signal_triage"
+	case SigStaleFrozen:
+		action = "signal_freeze"
+	case SigNew:
+		action = "signal_resume"
 	}
 	if _, err := tx.Exec(ctx, `
 		with prev as (
@@ -287,6 +348,10 @@ func (e *Engine) setSignalExt(ctx context.Context, actor string, sig *ledger.Ent
 func (e *Engine) DetectStaleness(ctx context.Context, actor, project string, blindSpots []string) ([]string, error) {
 	var created []string
 	for _, spot := range blindSpots {
+		source := strings.SplitN(spot, ":", 2)[0]
+		if err := e.freezeBySource(ctx, actor, project, source); err != nil {
+			return created, err
+		}
 		dedupe := "staleness:" + project + ":" + spot
 		if _, found, _ := e.store.FindBySource(ctx, "signal-engine", dedupe); found {
 			continue
@@ -350,6 +415,95 @@ func (e *Engine) DetectProcessFacts(ctx context.Context, actor, project string) 
 	return created, nil
 }
 
+// freezeBySource 冻结 subject_refs 指向该来源的既有信号；只冻结 new/triaged，不触碰终态。
+func (e *Engine) freezeBySource(ctx context.Context, actor, project, source string) error {
+	sigs, err := e.store.QueryEntities(ctx, ledger.EntityFilter{Project: project, Type: "signal"})
+	if err != nil {
+		return fmt.Errorf("freeze query signals: %w", err)
+	}
+	rows, err := e.store.QueryEntities(ctx, ledger.EntityFilter{Project: project})
+	if err != nil {
+		return fmt.Errorf("freeze query subjects: %w", err)
+	}
+	subjectSource := map[string]string{}
+	for _, r := range rows {
+		subjectSource[r.ID] = r.SourceSystem
+	}
+	for _, sig := range sigs {
+		if sig.Status != SigNew && sig.Status != SigTriaged {
+			continue
+		}
+		if fmt.Sprintf("%v", sig.Ext[ledger.ExtKind]) == KindStaleness {
+			continue
+		}
+		for _, ref := range subjectRefs(sig.Ext) {
+			if subjectSource[ref] != source {
+				continue
+			}
+			if err := e.FreezeSignal(ctx, actor, sig.ID, source); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// ResumeStaleSignals 来源恢复后把对应冻结信号退回 new；sources 支持 "sheet:stale" 形态。
+func (e *Engine) ResumeStaleSignals(ctx context.Context, actor, project string, sources []string) (int, error) {
+	want := map[string]bool{}
+	for _, spot := range sources {
+		want[strings.SplitN(spot, ":", 2)[0]] = true
+	}
+	sigs, err := e.store.QueryEntities(ctx, ledger.EntityFilter{Project: project, Type: "signal"})
+	if err != nil {
+		return 0, fmt.Errorf("resume query: %w", err)
+	}
+	resumed := 0
+	for _, sig := range sigs {
+		if sig.Status != SigStaleFrozen || !want[stringExt(sig.Ext, "frozen_source")] {
+			continue
+		}
+		if err := e.ResumeSignal(ctx, actor, sig.ID); err != nil {
+			return resumed, err
+		}
+		resumed++
+	}
+	return resumed, nil
+}
+
+func subjectRefs(ext map[string]any) []string {
+	raw, ok := ext[ledger.ExtSubjectRef]
+	if !ok {
+		return nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	case json.RawMessage:
+		var out []string
+		if json.Unmarshal(v, &out) == nil {
+			return out
+		}
+	}
+	return nil
+}
+
+func stringExt(ext map[string]any, key string) string {
+	if s, ok := ext[key].(string); ok {
+		return s
+	}
+	return ""
+}
+
 func (e *Engine) projectOwner(ctx context.Context, project string) string {
 	rows, _ := e.store.QueryEntities(ctx, ledger.EntityFilter{Project: project})
 	for _, r := range rows {
@@ -376,4 +530,37 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// DetectProvenanceConflicts 把字段级多来源原值冲突生成 signal（design.md B5b）。
+// 幂等键 = prov:<project>:<entityID>:<field>；返回新建或既有的 signal id。
+func (e *Engine) DetectProvenanceConflicts(ctx context.Context, actor, project string) ([]string, error) {
+	conflicts, err := e.store.ProvenanceConflicts(ctx, project)
+	if err != nil {
+		return nil, fmt.Errorf("provenance conflicts: %w", err)
+	}
+	var ids []string
+	for _, c := range conflicts {
+		dedupe := fmt.Sprintf("prov:%s:%s:%s", project, c.EntityID, c.Field)
+		if id, found, _ := e.store.FindBySource(ctx, "signal-engine", dedupe); found {
+			ids = append(ids, id)
+			continue
+		}
+		ev := []Evidence{{Field: c.Field, SourceA: c.SourceA, ValueA: c.ValueA, SourceB: c.SourceB, ValueB: c.ValueB}}
+		sig := ledger.Entity{
+			Type: "signal", Title: fmt.Sprintf("来源冲突：%s", c.Field),
+			Status: SigNew, Trust: "confirmed", Owner: actor, ScopeProject: project,
+			SourceSystem: "signal-engine", SourceRef: dedupe,
+			Ext: map[string]any{
+				ledger.ExtKind: KindContradiction, ledger.ExtSubjectRef: []string{c.EntityID},
+				ledger.ExtEvidence: ev, "provenance_conflict": true,
+			},
+		}
+		id, err := e.store.CreateEntity(ctx, actor, sig)
+		if err != nil {
+			return ids, fmt.Errorf("create provenance signal: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
 }

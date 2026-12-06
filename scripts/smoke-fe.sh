@@ -13,8 +13,10 @@ go build -o "$BIN/" ./cmd/... 2>&1
 PIDS=()
 "$BIN/connectord" -addr=:18081 -fixtures=fixtures/project-alpha -identities=fixtures/project-alpha/identities.json & PIDS+=($!)
 "$BIN/semanticd" -addr=:18082 & PIDS+=($!)
+"$BIN/signald" -addr=:18083 & PIDS+=($!)
+"$BIN/actiond" -addr=:18084 & PIDS+=($!)
 "$BIN/authd" -addr=:18087 -users=fixtures/auth-users.json & PIDS+=($!)
-"$BIN/dashboardd" -addr=:18086 -semantic=http://127.0.0.1:18082 -connector=http://127.0.0.1:18081 -auth=http://127.0.0.1:18087 & PIDS+=($!)
+"$BIN/dashboardd" -addr=:18086 -semantic=http://127.0.0.1:18082 -connector=http://127.0.0.1:18081 -signal=http://127.0.0.1:18083 -action=http://127.0.0.1:18084 -auth=http://127.0.0.1:18087 & PIDS+=($!)
 trap 'for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; [ -n "${VITE_PID:-}" ] && kill "$VITE_PID" 2>/dev/null || true' EXIT
 
 for i in $(seq 1 20); do curl -sf http://127.0.0.1:18086/healthz >/dev/null 2>&1 && break; sleep 0.5; done
@@ -31,6 +33,16 @@ echo "== 1. Vite 首页 =="
 curl -sf http://127.0.0.1:5173/ | grep -q 'id="app"' || { echo "FAIL: 首页缺挂载点"; exit 1; }
 echo "OK: SPA 首页可服务"
 
+echo "== 1b. proxy → 账号密码登录（前端无 token）=="
+COOKIE_JAR=$(mktemp)
+L=$(curl -sf -c "$COOKIE_JAR" -X POST http://127.0.0.1:5173/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u-zhangsan","password":"dev-password-2026"}')
+echo "$L" | grep -q '"user":"u-zhangsan"' || { echo "FAIL: Vite proxy 登录失败"; exit 1; }
+curl -sf -b "$COOKIE_JAR" http://127.0.0.1:5173/auth/session | grep -q '"user":"u-zhangsan"' || { echo "FAIL: Vite proxy 会话校验失败"; exit 1; }
+rm -f "$COOKIE_JAR"
+echo "OK: 登录页所需 proxy 链路可用"
+
 echo "== 2. proxy → /auth/whoami =="
 W=$(curl -sf http://127.0.0.1:5173/auth/whoami -H "Authorization: Bearer $TOKEN_PM")
 echo "$W" | grep -q '"user":"u-zhangsan"' || { echo "FAIL: whoami 经 proxy 失败"; exit 1; }
@@ -45,6 +57,11 @@ curl -sf http://127.0.0.1:5173/connect/blindspots -H "Authorization: Bearer $TOK
 echo "== 5. proxy → /api/signals =="
 S=$(curl -sf http://127.0.0.1:5173/api/signals?project=project-alpha -H "Authorization: Bearer $TOKEN_PM")
 echo "$S" | grep -q 'contradiction' || { echo "FAIL: 信号缺失"; exit 1; }
+
+echo "== 5b. proxy → /action 与 /signal（操作层必经网关）=="
+curl -sf 'http://127.0.0.1:5173/action/touchpoints?project=project-alpha' -H "Authorization: Bearer $TOKEN_PM" | grep -q 'touchpoints' || { echo "FAIL: /action 未代理"; exit 1; }
+curl -sf -X POST 'http://127.0.0.1:5173/signal/resume-stale?project=project-alpha' -H "Authorization: Bearer $TOKEN_PM" -d '["sheet:stale"]' >/dev/null || { echo "FAIL: /signal 未代理"; exit 1; }
+echo "OK: /action 与 /signal 经 proxy 可达"
 
 echo "== 6. proxy → /render（SSR，经 fetch+srcdoc 注入渲染结果）=="
 R=$(curl -sf http://127.0.0.1:5173/render?project=project-alpha -H "Authorization: Bearer $TOKEN_PM")

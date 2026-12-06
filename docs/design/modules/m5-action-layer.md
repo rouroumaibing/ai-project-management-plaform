@@ -139,7 +139,7 @@ func ActionableRateReport(ctx, window Window) (Report, error)
 
 **资源闭环**：偏差/审批为运行时状态对象（v0 不实体化，B7 预留 v1）；定时器（48h/静默/升级）由调度器统一持有，偏差终止时注销；触达通道（内部 IM/邮件出口）连接由行动者组件持有，读取者组件不持有任何发送连接（隔离的物理面）。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：偏差对象/触达/注意力预算/处置分类/可行动率 均引用全局概念空间；通知用「触达」统一叫法 ✅
 - 概念封装：Touchpoint 只含投影与指针，不暴露 signal.evidence 原始字段结构 ✅
@@ -155,3 +155,13 @@ func ActionableRateReport(ctx, window Window) (Report, error)
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 design.md Part C 与 plan.md M3 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| 规则评估 + 影子触达 + 风险分级 | 已实现 | `TestEvaluateRules_CreatesAndDedupes`、`TestDispatchShadow_NoRealSend_NoFreeText`、`TestClassifyLevel_MCPContaminated` |
+| 真实发送 / 审批 / 撤回 / 更正 / 静默 | 已实现（默认关闭） | `internal/action/full.go`；`TestApprovalGate_DefaultDeny`、`TestRealTouchApprovalAndEffect`；DDR-007 |
+| `ActionableRateReport` | 已实现 | `TestSnoozeEscalateAndActionableRate`；D2 外部校准线仍待真实试点数据（DDR-004） |

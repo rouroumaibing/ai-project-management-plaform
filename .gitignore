@@ -1,5 +1,10 @@
 node_modules/
 frontend/dist/
 .workbuddy/
-cmd/mcpd/.env
+mcp/aipmp/.env
+mcp/aipmp/.venv/
+mcp/aipmp/.pytest_cache/
+mcp/aipmp/.ruff_cache/
+mcp/aipmp/__pycache__/
+*.pyc
 anchors/

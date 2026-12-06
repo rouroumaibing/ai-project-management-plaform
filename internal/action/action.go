@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,6 +18,9 @@ import (
 //go:embed migrations/001_action.sql
 var migrationSQL string
 
+//go:embed migrations/011_action_full.sql
+var fullMigrationSQL string
+
 // Store 封装动作层存储（复用账本连接池）。
 type Store struct {
 	pool *pgxpool.Pool
@@ -24,7 +28,10 @@ type Store struct {
 
 // Migrate 经账本统一版本表执行动作层建表（版本 10，与 ledger 共用 advisory lock(722)）。
 func (s *Store) Migrate(ctx context.Context) error {
-	return ledger.ApplyMigration(ctx, s.pool, 10, migrationSQL)
+	if err := ledger.ApplyMigration(ctx, s.pool, 10, migrationSQL); err != nil {
+		return err
+	}
+	return ledger.ApplyMigration(ctx, s.pool, 11, fullMigrationSQL)
 }
 
 // NewStore 构造（pool 由账本层共享：ledgerStore.Pool()）。
@@ -195,7 +202,8 @@ func (e *Engine) Transition(ctx context.Context, actor string, devID int64, to s
 // ClassifyLevel 可补救性分层（契约 §3 / C2）：MCP 来源 → L3 + 受污染（不可降级，无参数可绕过）；
 // 其余单收件人结构化内部提醒 → L1。
 func ClassifyLevel(source string) (level string, contaminated bool) {
-	if source == "mcp" {
+	// 规范化大小写/空白：受污染输入不得借 " MCP " 之类伪装降级为 L1。
+	if strings.EqualFold(strings.TrimSpace(source), "mcp") {
 		return "L3", true
 	}
 	return "L1", false

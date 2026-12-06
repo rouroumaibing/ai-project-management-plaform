@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/connector"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/ledger"
@@ -20,8 +19,8 @@ func main() {
 	fixtures := flag.String("fixtures", "fixtures/project-alpha", "fixture 目录")
 	identities := flag.String("identities", "fixtures/project-alpha/identities.json", "身份映射 fixture")
 	once := flag.Bool("once", false, "同步全部来源后退出")
-	staleAfter := flag.Duration("stale-after", 30*time.Minute, "盲区阈值")
 	addr := flag.String("addr", ":8081", "服务模式监听地址")
+	staleAfter := flag.Duration("stale-after", connector.SyncDeadline(), "盲区阈值")
 	flag.Parse()
 
 	cfg, err := ledger.LoadConfig(os.Getenv)
@@ -43,6 +42,13 @@ func main() {
 		log.Fatalf("glob: %v", err)
 	}
 	var sources []connector.Source
+	if connector.MailEnabled() {
+		mail, err := connector.NewMailSourceFromEnv(os.Getenv)
+		if err != nil {
+			log.Fatalf("mail metadata connector: %v", err)
+		}
+		sources = append(sources, mail)
+	}
 	for _, m := range matches {
 		if filepath.Base(m) == filepath.Base(*identities) {
 			continue
@@ -59,7 +65,7 @@ func main() {
 
 	if *once {
 		for _, src := range sources {
-			sum, err := sy.SyncNow(ctx, "connectord", src.DisplayName())
+			sum, err := sy.SyncWithCursor(ctx, "connectord", src.DisplayName())
 			if err != nil {
 				log.Fatalf("sync %s: %v", src.DisplayName(), err)
 			}
@@ -76,7 +82,7 @@ func main() {
 		}
 		out := map[string]*connector.SyncSummary{}
 		for _, src := range sources {
-			sum, err := sy.SyncNow(r.Context(), "connectord", src.DisplayName())
+			sum, err := sy.SyncWithCursor(r.Context(), "connectord", src.DisplayName())
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return

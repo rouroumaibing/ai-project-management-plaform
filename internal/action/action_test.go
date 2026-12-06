@@ -140,10 +140,13 @@ func TestClassifyLevel_MCPContaminated(t *testing.T) {
 	if level != "L1" || contaminated {
 		t.Fatalf("loop source = %s/%v, want L1/false", level, contaminated)
 	}
-	// 任取别的字符串也不是 mcp → L1（无旁路把 MCP 操作标成 L1）
-	level, _ = ClassifyLevel("mcp ")
-	if level != "L1" {
-		t.Fatalf("variant string must not bypass, got %s", level)
+	// source 来自 actiond 的查询参数：大小写/空白变体不得把 MCP 输入降级为 L1。
+	// 旧断言把 "mcp " 视为 L1，等于给调用方一个降级旁路，已按第一性原理纠正。
+	for _, variant := range []string{"mcp ", " MCP ", "MCP", "mcp\t"} {
+		level, dirty := ClassifyLevel(variant)
+		if level != "L3" || !dirty {
+			t.Fatalf("variant %q bypassed MCP classification: %s/%v", variant, level, dirty)
+		}
 	}
 }
 

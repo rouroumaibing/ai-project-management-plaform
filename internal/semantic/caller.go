@@ -10,6 +10,7 @@ const (
 	HeaderCallerUser     = "X-Caller-User"
 	HeaderCallerRole     = "X-Caller-Role"
 	HeaderCallerProjects = "X-Caller-Projects"
+	HeaderCallerGroups   = "X-Caller-Groups"
 )
 
 // CallerFromRequest 从 HTTP 请求提取调用者身份。header 为准；
@@ -28,14 +29,25 @@ func CallerFromRequest(r *http.Request, defaultRole string) Caller {
 			}
 		}
 	}
-	if len(projects) == 0 {
+	// query 的 project 仅用于 /render 的 iframe 兼容；绝不能用于 /api/*，
+	// 否则无白名单用户可用 ?project= 自报范围绕过 PM 项目裁剪（smoke 实测过的越权面）。
+	if len(projects) == 0 && r.URL.Path == "/render" {
 		if p := r.URL.Query().Get("project"); p != "" {
 			projects = append(projects, p)
+		}
+	}
+	var groups []string
+	if raw := r.Header.Get(HeaderCallerGroups); raw != "" {
+		for _, g := range strings.Split(raw, ",") {
+			if g = strings.TrimSpace(g); g != "" {
+				groups = append(groups, g)
+			}
 		}
 	}
 	return Caller{
 		User:     r.Header.Get(HeaderCallerUser),
 		Role:     role,
 		Projects: projects,
+		Groups:   groups,
 	}
 }

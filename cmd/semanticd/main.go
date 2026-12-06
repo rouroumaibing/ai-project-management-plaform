@@ -53,6 +53,17 @@ func main() {
 		})
 		writeJSON(w, rows, err)
 	})
+	// 实体详情与字段来源回放：复用 Query 的 scope 裁剪，越权返回空结果而非 404（防探测）。
+	http.HandleFunc("/api/entity", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		row, err := eng.Detail(r.Context(), callerOf(r), q.Get("id"), q.Get("project"))
+		writeJSON(w, row, err)
+	})
+	http.HandleFunc("/api/provenance", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		rows, err := eng.FieldProvenance(r.Context(), callerOf(r), q.Get("id"), q.Get("project"), q.Get("field"))
+		writeJSON(w, rows, err)
+	})
 	http.HandleFunc("/api/metric", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		n, err := eng.Aggregate(r.Context(), callerOf(r), q.Get("name"), q.Get("project"))

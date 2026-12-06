@@ -162,7 +162,7 @@ func AnchorChain(ctx) error
 
 **资源闭环**：DB 连接池由服务层统一持有并随进程释放；快照/审计行永不删除（无释放点，即其生命周期 = 账本生命周期，显式声明）；库外锚定对象使用对象存储**保留锁（WORM 策略）**，写入后任何角色不可删——锚定失败的补偿：重试直至成功，锚定间隙的链仍在库内哈希连续，不丢审计。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：全文用「信封/原值/展示值/审计行/锚定」，无同义异名 ✅
 - 状态机完备性：六实体状态机每状态合法迁移已列；非法迁移统一「拒绝+错误」，无空洞 ✅（signal 生命周期归 M4，不在此重复定义）
@@ -177,3 +177,15 @@ func AnchorChain(ctx) error
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 design.md B/B6 与 DEC-4 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| Schema 基础版 + 五实体/signal + 追加写账本 | 已实现 | `internal/ledger/migrate.go`、`001_ledger.sql`；`TestCreateEntity_AppendsAuditAndHistory` |
+| 状态机写入口 `CreateEntity` + `UpdateEntityStatus` | 已实现 | `internal/ledger/ledger.go`（设计中的 `AppendEntity` 拆成两个入口） |
+| `AppendAuditEvent` / `QueryAt` / `VerifyAuditChain()` | 已实现（签名差异） | `internal/ledger/ledger.go`；无 `fromSeq` 起点参数；`EntityAt` 信封未实现，返回 `map[string]string` |
+| WORM 纵深（权限 + 哈希链 + 库外锚定） | 已实现（本地目录形态） | `internal/ledger/anchor.go`、`cmd/anchorctl`；DDR-001 / DDR-006 |
+| `ext` schema 注册表、关系表 | 已实现 | `internal/ledger/full.go`、`005_full_capabilities.sql`；`TestFullCapabilities_ExtSchemaAndRelations`；DDR-007 |

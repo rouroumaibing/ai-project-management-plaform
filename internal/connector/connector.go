@@ -29,7 +29,7 @@ type Record struct {
 // Source 是 connector SPI 四必答中的两问（拉取 / schema）；健康与 ACL 由 Syncer 统一承担。
 type Source interface {
 	Name() string
-	DisplayName() string    // source_system 展示名（实体 source_system 落此值）
+	DisplayName() string // source_system 展示名（实体 source_system 落此值）
 	FetchAll(ctx context.Context) ([]Record, error)
 	Fields() []string // 当前 schema（用于漂移检测）
 }
@@ -159,7 +159,8 @@ type Syncer struct {
 	health     map[string]*Health
 	schemas    map[string][]string
 	staleAfter time.Duration
-	now        func() time.Time // 可注入时钟
+	now        func() time.Time           // 可注入时钟
+	acl        map[string]map[string]bool // 来源自报 ACL（默认拒绝：缺失即不许可见）
 }
 
 // NewSyncer 构造；staleAfter 是盲区判定阈值（契约 §2 ⑦：connector 数据过期 → 盲区，不产生风险）。
@@ -171,6 +172,7 @@ func NewSyncer(store *ledger.Store, staleAfter time.Duration, sources ...Source)
 		schemas:    map[string][]string{},
 		staleAfter: staleAfter,
 		now:        time.Now,
+		acl:        map[string]map[string]bool{},
 	}
 }
 
@@ -239,6 +241,23 @@ func (s *Syncer) SyncNow(ctx context.Context, actor, displayName string) (*SyncS
 		return nil, fmt.Errorf("unknown source %q", displayName)
 	}
 	h := s.healthFor(src.DisplayName())
+	if full, ok := src.(FullSource); ok {
+		if err := full.Health(ctx); err != nil {
+			h.ConsecutiveFailures++
+			h.LastFailure = err.Error()
+			h.State = HealthDisconnected
+			return nil, fmt.Errorf("health %s: %w", displayName, err)
+		}
+		projects, err := full.ACL(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("acl %s: %w", displayName, err)
+		}
+		allowed := map[string]bool{}
+		for _, p := range projects {
+			allowed[p] = true
+		}
+		s.acl[displayName] = allowed
+	}
 
 	recs, err := src.FetchAll(ctx)
 	if err != nil {
@@ -256,7 +275,7 @@ func (s *Syncer) SyncNow(ctx context.Context, actor, displayName string) (*SyncS
 
 	sum := &SyncSummary{Source: displayName, Drift: drift}
 	for _, rec := range recs {
-		if reason := s.validate(rec); reason != "" {
+		if reason := s.validate(displayName, rec); reason != "" {
 			sum.Rejected++
 			sum.Details = append(sum.Details, Rejected{SourceRef: rec.SourceRef, Reason: reason})
 			payload, _ := json.Marshal(map[string]string{"source": displayName, "source_ref": rec.SourceRef, "reason": reason})
@@ -305,8 +324,11 @@ func (s *Syncer) SyncNow(ctx context.Context, actor, displayName string) (*SyncS
 }
 
 // validate 是 ACL 检查（契约 §2 ③）：scope 无法映射 → 默认拒绝。
-func (s *Syncer) validate(rec Record) string {
+func (s *Syncer) validate(source string, rec Record) string {
 	if strings.TrimSpace(rec.ScopeProject) == "" || rec.ScopeProject == "__unmapped__" {
+		return "acl_denied"
+	}
+	if allowed, ok := s.acl[source]; ok && !allowed[rec.ScopeProject] {
 		return "acl_denied"
 	}
 	return ""

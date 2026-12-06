@@ -1,0 +1,25 @@
+[project]
+name = "aipmp"
+version = "0.1.0"
+description = "AI project management platform MCP server (FastMCP)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastmcp>=4.2,<5",
+    "httpx>=0.28,<1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.9,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]

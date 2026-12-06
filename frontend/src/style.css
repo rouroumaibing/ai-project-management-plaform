@@ -22,3 +22,21 @@ td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .ev{color:var(--sub);font-size:12px;margin-top:4px}
 .ev b{color:var(--ink);font-weight:500}
 .empty{color:var(--sub);padding:12px 0}
+
+/* 登录页：单卡片居中，状态不只靠颜色（按钮文字 + role=alert） */
+.login-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.login-card{width:100%;max-width:380px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:28px;box-shadow:0 8px 24px rgba(9,30,66,.08)}
+.login-card .brand{color:var(--blue);font-weight:700;letter-spacing:2px;font-size:12px}
+.login-card h1{font-size:20px;margin:8px 0 4px}
+.login-card .subtitle{color:var(--sub);margin:0 0 20px}
+.login-card label{display:block;color:var(--sub);margin:12px 0 4px}
+.login-card input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:4px;font-size:13px;background:#fff}
+.login-card input:focus{outline:2px solid #b3d4ff;border-color:var(--blue)}
+.login-card .submit{width:100%;margin-top:18px;padding:10px;border:0;border-radius:4px;background:var(--blue);color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+.login-card .submit:disabled{background:#a5b8d8;cursor:not-allowed}
+.login-card .error{color:var(--danger);background:#ffebec;border-radius:4px;padding:8px 10px;margin:12px 0 0}
+.login-card .hint{color:var(--sub);margin:12px 0 0}
+.login-card .demo{margin-top:18px;border-top:1px solid var(--line);padding-top:12px;color:var(--sub)}
+.login-card .demo summary{cursor:pointer}
+.login-card .demo p{margin:8px 0 0}
+

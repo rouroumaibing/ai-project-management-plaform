@@ -85,7 +85,7 @@ func VerifyEgressAllowlist() error
 
 **资源闭环**：网关无状态（身份随请求），上游 OAuth 会话生命周期由 IdP 管理；对 M3 的调用复用其连接池；工具注册表随进程启动装载，无运行时泄漏面。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：触达/scope/盲区/untrusted 沿用全局概念空间与 C7 表述 ✅
 - 层次一致性：裁剪/口径/审计主责在 M3，本层只做归因、白名单、标注——不重复实现权限 ✅
@@ -100,3 +100,15 @@ func VerifyEgressAllowlist() error
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 DEC-6、C7 与 plan.md M1 gate 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；§4/§5 的 Go 签名保留为设计基线，偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| MCP 服务栈 | 已实现（形态变更） | `mcp/aipmp/server.py` Python FastMCP 4.2.7，3 个只读工具；DEC-9 / DDR-002 |
+| 身份归因 | 已实现（平台 token，非 IdP OAuth） | `authd` + `POST /auth/whoami`；每实例 `.env` 凭证；网关 strip 伪造头；DDR-002 |
+| 工具→语义层 HTTP 薄接入 + untrusted/freshness 标注 | 已实现 | `mcp/aipmp/tests/test_server.py` 6 条；`scripts/smoke-mcp.sh` 与 curl 同参一致 |
+| 写工具开放 | 未开放（硬 gate） | `WRITE_TOOLS_ENABLED=false`（默认）；`test_tools_are_readonly` |
+| `VerifyEgressAllowlist` / 云侧 agent 开放 | 部分实现 | `internal/egress/policy.go` 默认拒绝 + `TestEgressDeny_*`；真实出口清单待输入 #8，云侧开放仍 BLOCKED（DDR-004） |

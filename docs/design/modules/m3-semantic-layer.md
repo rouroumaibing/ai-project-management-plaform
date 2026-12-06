@@ -100,7 +100,7 @@ func LogPersonalAccess(ctx, viewer, target string) error
 
 **资源闭环**：投影物化视图的重算任务由失效事件队列驱动，队列消费完成即释放；查询连接复用 M1 池；as-of 快照读取为无状态操作。无本模块持有的长生命周期资源。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：展示值/原值/scope/盲区/触达均引用全局概念空间 ✅
 - 层次一致性：状态机校验在 M1、ACL 映射在 M2、信号在 M4——语义层只做出口与裁剪，不承担其他层职责 ✅
@@ -115,3 +115,16 @@ func LogPersonalAccess(ctx, viewer, target string) error
 |---|---|---|
 | 2026-12-05 | 初版 | 从 vision P3/P6 与 design.md C6 落地为模块设计 |
 | 2026-12-05 | §6 新增 EVM 派生指标注册扩展性验收用例 | PMBOK 8 对标（pmbok8-alignment.md）：验证注册表扩展能力，不进 v0 指标集 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| 唯一查询出口 + 项目白名单裁剪 + 越权空结果审计 | 已实现 | `internal/semantic/semantic.go`；`TestQuery_ScopeEnforcedWithAudit`、`TestQuery_PMWithoutProjectScopedToWhitelist` |
+| 用户组属性（ABAC） | 已实现 | `X-Caller-Groups` 仅由网关注入；`TestQuery_GroupScopeAndFreshness`、`TestCallerFromRequest_QueryProjectOnlyOnRender`；DDR-007 |
+| 聚合指标与口径回归 | 已实现 | `TestMetrics_GoldenRegression`、`TestRender_DataSurfaceForFrontend` |
+| 盲区 / freshness | 已实现（同信封） | `EntityRow.Freshness` 随查询结果返回；`TestQuery_GroupScopeAndFreshness`；盲区横幅保留；DDR-007 |
+| 个人层访问日志 + 被访问人可查 | 已实现 | `TestPersonalAccess_LoggedAndSubjectScoped`、`TestPersonalAccess_ExecDoesNotLog`；DDR-003 |
+| EVM（SPI/CPI）派生指标 | 未实现（阶段差） | 无测试与数据；DDR-005 |

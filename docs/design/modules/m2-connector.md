@@ -114,7 +114,7 @@ func DetectSchemaDrift(ctx, source string) (drifts []Drift, err error)
 
 **资源闭环**：每个 connector 单独的 HTTP 连接与限速配额由插件持有、框架在 `RegisterConnector`/进程退出时统一回收；同步游标持久化于框架健康表（崩溃恢复后从断点续传，不重拉全量）；批量写入复用 M1 连接池，无独立连接。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：盲区/来源/scope/身份冲突 全部沿用 README 概念空间，未造新词 ✅
 - 状态机完备性：normal/stale/disconnected 三状态、成功/超时/连续失败事件均有去向；偶发失败不迁移 ✅
@@ -129,3 +129,15 @@ func DetectSchemaDrift(ctx, source string) (drifts []Drift, err error)
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 design.md A2/B1.7/C4 与 plan.md M0a/M0b 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| `Source` 插件接口 | 已实现（四问） | `FullSource` 的 `FetchAll/Fields/Health/ACL`；`TestFullSourceAndCursor`；DDR-007 |
+| 同步、ACL 映射、身份冲突落库 | 已实现 | `TestSync_ImportsAclIdentityIdempotent`、`TestIdentity_ResolveAndConflict`、`TestHealth_DisconnectAndRecover` |
+| 漂移检测 | 已实现（私有） | `TestSchemaDrift_Detected`；`detectDrift` 未导出为设计签名 |
+| 邮件 metadata connector | 已实现（默认关闭） | `MailSource` 共享域白名单 + headers-only；`TestMailMetadataFailClosed`；DDR-007 |
+| `ResolveIdentity` 人工裁决入口、游标持久化 | 已实现 | `internal/connector/full.go`、`007_identity_resolution.sql`；`TestResolveIdentityConflict`、`TestFullSourceAndCursor`；DDR-007 |

@@ -16,6 +16,8 @@ export default defineConfig({
       '/auth': gateway,
       '/connect': gateway,
       '/render': gateway,
+      '/action': gateway,
+      '/signal': gateway,
     },
   },
 })

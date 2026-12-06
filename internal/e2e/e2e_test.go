@@ -1,5 +1,6 @@
 // Package e2e 是全链路验收测试（判据：fixture → connector → ledger → semantic → signal →
-// action 影子触达 → spec 渲染 → mcp 工具一致，且安全硬 gate 子集成立）。
+// action 影子触达 → spec 渲染 → 安全硬 gate 子集成立）。MCP 工具契约由 Python pytest 与
+// scripts/smoke-mcp.sh 覆盖（2026-12-06 切 FastMCP，见 probes/execution-plan-fastmcp.md）。
 // 期望值来源：probes/execution-plan-m0.md §0 判据 + 各模块契约。
 package e2e
 
@@ -13,12 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/action"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/connector"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/ledger"
-	"github.com/rouroumaibing/ai-project-management-plaform/internal/mcpserver"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/semantic"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/signal"
 	"github.com/rouroumaibing/ai-project-management-plaform/internal/spec"
@@ -193,37 +191,8 @@ components:
 		t.Fatal("dashboard html must contain signals with kind")
 	}
 
-	// ⑥ MCP：工具与语义层同参结果一致（三方一致 gate）
-	mcpSrv := mcpserver.NewServer(mcpserver.Deps{
-		Store: ledgerStore, Semantic: sem, Caller: pmCaller,
-		Freshness: func(string) string { return "fresh" },
-	})
-	client := mcp.NewClient(&mcp.Implementation{Name: "e2e-client", Version: "v0"}, nil)
-	serverT, clientT := mcp.NewInMemoryTransports()
-	go func() { _ = mcpSrv.Run(ctx, serverT) }()
-	cs, err := client.Connect(ctx, clientT, nil)
-	if err != nil {
-		t.Fatalf("mcp connect: %v", err)
-	}
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
-		Name: "aggregate_metric", Arguments: map[string]any{"name": "risks_open_s0s1", "project": project},
-	})
-	if err != nil {
-		t.Fatalf("mcp call: %v", err)
-	}
-	tc, ok := res.Content[0].(*mcp.TextContent)
-	if !ok {
-		t.Fatalf("content type %T", res.Content[0])
-	}
-	var out struct {
-		Count int `json:"count"`
-	}
-	if err := json.Unmarshal([]byte(tc.Text), &out); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if out.Count != n {
-		t.Fatalf("mcp count %d != semantic count %d (三方一致破坏)", out.Count, n)
-	}
+	// ⑥ MCP 工具一致性已迁移：Python pytest（工具→HTTP 映射）+ scripts/smoke-mcp.sh
+	//    （真实 MCP stdio 与 curl /api/metric 同参对照）。Go 侧不再持有第二份 MCP 实现。
 
 	// ⑦ 安全硬 gate 子集：越权 = 空结果 + 审计
 	outsider := semantic.Caller{User: "u-outsider", Role: semantic.RolePM, Projects: []string{"other-project"}}

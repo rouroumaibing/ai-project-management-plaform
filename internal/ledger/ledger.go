@@ -28,6 +28,18 @@ var dropDupIndexesSQL string
 //go:embed migrations/004_identity.sql
 var identitySQL string
 
+//go:embed migrations/005_full_capabilities.sql
+var fullCapabilitiesSQL string
+
+//go:embed migrations/006_auth_groups.sql
+var authGroupsSQL string
+
+//go:embed migrations/007_identity_resolution.sql
+var identityResolutionSQL string
+
+//go:embed migrations/008_auth_sessions.sql
+var authSessionsSQL string
+
 // Entity 是信封必填字段的输入视图（design.md B2）。
 type Entity struct {
 	Type         string // requirement / task / risk / issue / initiative / signal
@@ -108,7 +120,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		return fmt.Errorf("migrate bootstrap: %w", err)
 	}
 
-	for i, sqlText := range []string{migrationSQL, extendSQL, dropDupIndexesSQL, identitySQL} {
+	for i, sqlText := range []string{migrationSQL, extendSQL, dropDupIndexesSQL, identitySQL, fullCapabilitiesSQL, authGroupsSQL, identityResolutionSQL, authSessionsSQL} {
 		version := i + 1
 		var applied bool
 		if err := conn.QueryRow(ctx,
@@ -277,14 +289,18 @@ func (s *Store) VerifyAuditChain(ctx context.Context) ([]ChainRow, error) {
 
 // appendAudit 在事务内追加一条哈希链审计行（action/payload 由调用方给出）。
 func appendAudit(ctx context.Context, tx pgx.Tx, actor, action, entityID, payload string) error {
+	var eid *string
+	if entityID != "" {
+		eid = &entityID
+	}
 	_, err := tx.Exec(ctx, `
 		with prev as (
 			select coalesce((select row_hash from audit_chain order by seq desc limit 1), '\x00'::bytea) as p
 		)
 		insert into audit_chain (actor, action, entity_id, payload, prev_hash, row_hash)
-		select $1, $2, $3, $4::jsonb, prev.p,
+		select $1, $2, $3::uuid, $4::jsonb, prev.p,
 		       digest(prev.p::text || $1 || $2 || $4::jsonb::text, 'sha256')
-		from prev`, actor, action, entityID, payload)
+		from prev`, actor, action, eid, payload)
 	if err != nil {
 		return fmt.Errorf("append audit: %w", err)
 	}
@@ -346,6 +362,7 @@ func (s *Store) ProvenanceFor(ctx context.Context, entityID, field string) ([]Pr
 
 // EntityFilter 是 QueryEntities 的过滤条件（空串 = 不过滤）。
 type EntityFilter struct {
+	ID      string
 	Project string
 	Type    string
 	Owner   string
@@ -363,17 +380,20 @@ type EntityRow struct {
 	SourceSystem string         `json:"source_system"`
 	SourceRef    string         `json:"source_ref"`
 	Ext          map[string]any `json:"ext"`
+	Freshness    string         `json:"freshness,omitempty"` // fresh / stale（来源新鲜度随结果返回）
 }
 
 // QueryEntities 按过滤条件列出实体（语义层在其上编译裁剪谓词）。
 func (s *Store) QueryEntities(ctx context.Context, f EntityFilter) ([]EntityRow, error) {
 	rows, err := s.pool.Query(ctx, `
-		select id, entity_type, title, status, trust, owner, scope_project, source_system, source_ref, ext
+		select id, entity_type, title, status, trust, owner, scope_project, source_system, source_ref, ext,
+		       case when ext->>'freshness' = 'stale' then 'stale' else 'fresh' end
 		from entities
 		where ($1 = '' or scope_project = $1)
 		  and ($2 = '' or entity_type = $2)
 		  and ($3 = '' or owner = $3)
-		order by created_at`, f.Project, f.Type, f.Owner)
+		  and ($4 = '' or id::text = $4)
+		order by created_at`, f.Project, f.Type, f.Owner, f.ID)
 	if err != nil {
 		return nil, fmt.Errorf("query entities: %w", err)
 	}
@@ -383,7 +403,7 @@ func (s *Store) QueryEntities(ctx context.Context, f EntityFilter) ([]EntityRow,
 		var r EntityRow
 		var ext []byte
 		if err := rows.Scan(&r.ID, &r.Type, &r.Title, &r.Status, &r.Trust, &r.Owner,
-			&r.ScopeProject, &r.SourceSystem, &r.SourceRef, &ext); err != nil {
+			&r.ScopeProject, &r.SourceSystem, &r.SourceRef, &ext, &r.Freshness); err != nil {
 			return nil, fmt.Errorf("scan: %w", err)
 		}
 		if err := json.Unmarshal(ext, &r.Ext); err != nil {
@@ -439,6 +459,14 @@ func (s *Store) IdentitiesFor(ctx context.Context, alias string) ([]map[string]a
 
 // ResolveOwner 把别名归一为唯一 user_ref；存在冲突行时返回 ErrIdentityConflict（不裁决）。
 func (s *Store) ResolveOwner(ctx context.Context, alias string) (string, error) {
+	var resolved string
+	if err := s.pool.QueryRow(ctx,
+		`select coalesce(max(resolved_user_ref), '') from identity_map where alias = $1`, alias).Scan(&resolved); err != nil {
+		return "", fmt.Errorf("resolve owner: %w", err)
+	}
+	if resolved != "" {
+		return resolved, nil // 人工裁决指针优先；不改写来源原值
+	}
 	rows, err := s.pool.Query(ctx, "select user_ref, state from identity_map where alias = $1", alias)
 	if err != nil {
 		return "", fmt.Errorf("resolve owner: %w", err)

@@ -1,9 +1,20 @@
 [
   {
+    "user_id": "admin",
+    "role": "pm",
+    "projects": ["project-alpha"],
+    "groups": ["group-alpha"],
+    "token": "dev-token-admin-2026",
+    "password": "admin",
+    "active": true
+  },
+  {
     "user_id": "u-zhangsan",
     "role": "pm",
     "projects": ["project-alpha"],
+    "groups": ["group-alpha"],
     "token": "dev-token-pm-zhangsan-2026",
+    "password": "dev-password-2026",
     "active": true
   },
   {
@@ -11,6 +22,7 @@
     "role": "dept_lead",
     "projects": [],
     "token": "dev-token-dept-lead-2026",
+    "password": "dev-password-2026",
     "active": true
   },
   {
@@ -18,6 +30,7 @@
     "role": "exec",
     "projects": [],
     "token": "dev-token-exec-2026",
+    "password": "dev-password-2026",
     "active": true
   },
   {
@@ -25,6 +38,7 @@
     "role": "pm",
     "projects": ["project-alpha"],
     "token": "dev-token-lisi-2026",
+    "password": "dev-password-2026",
     "active": true
   },
   {
@@ -32,6 +46,7 @@
     "role": "pm",
     "projects": [],
     "token": "dev-token-pm-noscope-2026",
+    "password": "dev-password-2026",
     "active": true
   }
 ]

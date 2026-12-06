@@ -34,7 +34,7 @@
 | 并发 | 审计链 `prev_hash` 取链尾存在并发断链风险 | 先读后写竞态 | 事务级 `pg_advisory_xact_lock(721)` 串行化；吞吐瓶颈时再议队列化 | 根因修复（已知取舍） | 2026-12-05 |
 | 探针 | 探针脚本重复执行会重复插入（非幂等） | 探针 DDL 用 IF NOT EXISTS 但 INSERT 无守卫 | 正式迁移已接管；探针表由迁移清理 | 临时 workaround | 2026-12-05 |
 | 并发 | 多服务进程/多测试包同时启动迁移 → `tuple concurrently updated` 后升级为 `deadlock detected` | 并发 DDL（no-op DDL 也取 ACCESS EXCLUSIVE）与业务事务锁成环 | 迁移版本表 `schema_migrations` + advisory lock(722)：已应用走快路径零 DDL | 根因修复 | 2026-12-05 |
-| 库 | MCP SDK v1.9 `Server.Run` 是阻塞调用 | 同步运行循环 | 放 goroutine（InMemoryTransports 测试回环模式，见 mcpserver_test.go） | 根因修复 | 2026-12-05 |
+| 库 | MCP SDK v1.9 `Server.Run` 是阻塞调用 | 同步运行循环 | 放 goroutine（InMemoryTransports 测试回环模式，见 mcp/aipmp/mcpserver/mcpserver_test.go） | 根因修复 | 2026-12-05 |
 | 库 | stdio 传输构造是 `&mcp.StdioTransport{}`（零值结构体），没有 NewStdioTransport | SDK API 面（源码确认） | 直接字面量 | 根因修复 | 2026-12-05 |
 | 设计 | `FixtureSource.DisplayName()` 从文件内容实时解析，文件损坏后健康键漂移成路径 | 健康键依赖了可变数据 | source_system 构造期解析一次固定 | 根因修复 | 2026-12-05 |
 | 设计 | 结构体无 json tag → API 导出 Go 大写字段名，前端/断言键名混乱 | 缺 API 契约 | `EntityRow` 加小写 snake_case tag；前端同步 | 根因修复 | 2026-12-05 |
@@ -48,6 +48,12 @@
 | 库 | 用 `search_path=<schema>,public` 做 schema 隔离时，`verify_audit_chain()` 仍解析到 public 版本，读到主库链尾 | SQL 函数解析/绑定与 search_path 的陷阱 | 改为 database 级隔离（DSN 换 Path），不再依赖 search_path | 根因修复 | 2026-12-06 |
 | 工具 | MCP stdio 进程在非 TTY / stdin 关闭时立即退出，用「进程存活」判登录成功会假失败 | stdio transport 生命周期由 stdin 决定 | 探针改为断言认证成功日志 + 错误 token 快速失败 | 根因修复 | 2026-12-06 |
 | 设计 | `.env` 进程级凭证与 per-user 身份看似矛盾 | per-user 意为「每实例一凭证」，不是「每进程多用户」 | `.env` token 经 authd whoami 换平台 Caller；HTTP/MCP 共用一条认证实现，禁止共享 token | 根因修复 | 2026-12-06 |
+| 工具 | FastMCP 4.2.7 不随包提供 `httpx`，`import httpx` 直接 ModuleNotFoundError | 依赖树变化（4.x 换 HTTP 栈） | `pyproject.toml` 显式声明 `httpx>=0.28` 并锁进 `uv.lock` | 根因修复 | 2026-12-06 |
+| 工具 | 从仓库根 `uv run --project mcp/aipmp pytest` 报 `No module named 'server'`，`cd mcp/aipmp` 后通过 | pytest rootdir/pythonpath 解析差异 | `make mcp-verify` 固定 `cd mcp/aipmp`；`pyproject.toml` 加 `pythonpath=["."]` | 根因修复 | 2026-12-06 |
+| 库 | FastMCP `@mcp.tool` 从类型注解生成 `input_schema`，docstring 成为 `description` | SDK 行为（4.2.7 实测） | 工具签名即契约，参数名/类型不得随意改；证据见 `probes/exploration-fastmcp.md` | 根因修复 | 2026-12-06 |
+| 设计 | 旧 Go `annotateRows` 只把 `ext` 放进 `fields` 却标 `untrusted.title=true`，HTTP 实体顶层 `title` 未进 fields | 标注与输出字段不一致 | Python 侧显式把 `title` 放进 `fields`，保持 untrusted 标注与真实响应一致 | 根因修复 | 2026-12-06 |
+| 环境 | FastMCP stdio 启动时 banner/日志与工具输出混在同管道，但客户端仍可正常调用 | banner/日志写 stderr，stdout 保留协议 | 本服务日志统一走 stderr；`smoke-mcp.sh` 用工具结果 JSON 做断言，不靠 banner | 根因修复 | 2026-12-06 |
+| 环境 | pytest `tmp_path` fixture 建 `/tmp/pytest-of-unknown` 时沙箱 shim 报 `FileExistsError: EEXIST`（5 过 1 环境错，非断言失败） | 宿主已有该目录，shim 的 mkdir 转发语义不幂等 | 测试改用 stdlib `tempfile.TemporaryDirectory()`，断言强度不变；`smoke-mcp.sh` 的 cleanup 在 kill 后 `wait "$p" 2>/dev/null || true` 消费退出状态，消除 Terminated 噪音（`set +m` 无效） | 临时 workaround | 2026-12-06 |
 
 ## 禁止事项
 
@@ -56,4 +62,4 @@
 - DSN/密码不得出现在 Go 代码中（含测试缺省值，allow-hardcode 豁免保持为零）；本地缺省值只放 Makefile/compose/smoke.sh（infra 层），生产凭据由部署方经 `LEDGER_DSN` / `LEDGER_APP_DSN` 注入
 - 迁移不得并发执行 DDL：新迁移必须登记进 `schema_migrations` 且幂等（IF NOT EXISTS / ON CONFLICT）
 - 触达（touchpoint）投影禁止携带自由文本字段（title/正文类）——类型层 `[]KV` 结构化投影是硬约束
-- MCP 写工具（submit_update）在 #8 出口确认前必须保持 `writeToolsEnabled=false`
+- MCP 写工具（submit_update）在 #8 出口确认前必须保持 `mcp/aipmp` 的 `WRITE_TOOLS_ENABLED=false`（旧 Go 实现已移除）

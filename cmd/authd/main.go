@@ -39,6 +39,9 @@ func main() {
 	}
 	log.Printf("authd: seeded %d users from %s", n, *usersPath)
 
+	// 第一方 Web 登录：账号密码 → 服务端会话 Cookie；网关与 MCP 的 Bearer 链路保持不变。
+	registerSessionRoutes(http.DefaultServeMux, store.Pool())
+
 	http.HandleFunc("/auth/whoami", func(w http.ResponseWriter, r *http.Request) {
 		id, err := auth.Authenticate(r.Context(), store.Pool(), auth.BearerToken(r))
 		if err != nil {

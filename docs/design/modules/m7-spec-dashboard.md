@@ -80,7 +80,7 @@ func SetDefaultSpec(ctx, projectScope, path string) error
 
 **资源闭环**：渲染无状态（每次按需取数）；Spec 文件本体由 Git 仓库持有（平台不另存副本，防双真相）；渲染缓存按 (spec hash, viewer scope, freshness) 键控、freshness 变化即失效——不缓存过期数据冒充实时。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：展示值/scope/盲区 标记沿用全局概念空间；「看板」为本层概念 ✅
 - 层次一致性：口径在 M3、权限切片在 M3、本层只做声明解析与组装 ✅
@@ -95,3 +95,15 @@ func SetDefaultSpec(ctx, projectScope, path string) error
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 vision §四.4 与 plan.md M1 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| Spec 即文件（Git 管理） | 已实现（启动参数形态） | `internal/spec/spec.go` 从 `-spec` 指向 YAML，启动期 Validate fail-fast；`RegisterSpec`/`SetDefaultSpec` 见 `registry.go`；DDR-007 |
+| 看板渲染 + 权限切片 | 已实现 | `TestRender_DataSurfaceForFrontend`、`TestRender_PermissionSlicing`、`TestLoad_GitManagedSpecFile` |
+| 前端独立工程 + SSR 保留 | 已实现（架构决策） | `frontend/` Vite + Vue3 + TS；`dashboardd` 纯 API 网关；DEC-8 / DDR-005 |
+| 渲染缓存（spec hash / viewer scope / freshness） | 已实现 | `internal/spec/registry.go` 缓存键含 spec 内容、user/role/projects/groups、30 秒 freshness bucket；`TestRegistry_DefaultSwitchAndCacheScope`；DDR-007 |
+| UI 剩余页 + 轮询 + untrusted 标注 | 已实现 | `frontend/src/views/` 七页、列表轮询、`isUntrusted()` 字段级标记；DDR-007 |

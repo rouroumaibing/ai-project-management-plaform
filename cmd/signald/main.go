@@ -72,6 +72,53 @@ func main() {
 		id, err := eng.ConfirmSignal(r.Context(), "pm", q.Get("id"), q.Get("as"))
 		writeJSON(w, map[string]any{"risk_id": id}, err)
 	})
+	http.HandleFunc("/api/triage", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		err := eng.TriageSignal(r.Context(), "pm", r.URL.Query().Get("id"))
+		writeJSON(w, map[string]any{"ok": err == nil}, err)
+	})
+	http.HandleFunc("/api/dismiss", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		err := eng.DismissSignal(r.Context(), "pm", q.Get("id"), q.Get("reason"), q.Get("note"))
+		writeJSON(w, map[string]any{"ok": err == nil}, err)
+	})
+	http.HandleFunc("/api/freeze", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		q := r.URL.Query()
+		err := eng.FreezeSignal(r.Context(), "pm", q.Get("id"), q.Get("source"))
+		writeJSON(w, map[string]any{"ok": err == nil}, err)
+	})
+	http.HandleFunc("/api/resume", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		err := eng.ResumeSignal(r.Context(), "pm", r.URL.Query().Get("id"))
+		writeJSON(w, map[string]any{"ok": err == nil}, err)
+	})
+	http.HandleFunc("/api/resume-stale", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST only", http.StatusMethodNotAllowed)
+			return
+		}
+		var sources []string
+		if err := json.NewDecoder(r.Body).Decode(&sources); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		n, err := eng.ResumeStaleSignals(r.Context(), "pm", r.URL.Query().Get("project"), sources)
+		writeJSON(w, map[string]any{"resumed": n}, err)
+	})
 	http.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok"))
 	})

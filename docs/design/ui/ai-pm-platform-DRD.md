@@ -111,6 +111,15 @@ Spec 文件列表（Git 管理）→ 新建/编辑 → 保存 → 预览渲染 �
 - **审计/访问日志服务**：访问日志「被访问人可查」接口（C6 ⑤）
 - **MCP 服务**（M1）：返回字符串字段的不可信标注在 UI 上的呈现方式（C7）
 
+**对齐状态（2026-12-06，as-built）**：
+
+| 契约 | 状态 | 证据 |
+|---|---|---|
+| 语义层 API（聚合/裁剪/信号，UI 不直查库） | 已对齐 | `docs/api.md`、`TestRender_PermissionSlicing`、`smoke-fe.sh` |
+| 访问日志「被访问人可查」 | 已对齐 | `TestPersonalAccess_LoggedAndSubjectScoped`、`GET /api/access-log` |
+| MCP untrusted 在 UI 呈现 | 未对齐 | Python MCP 返回字段级标注，前端未消费；DDR-005 |
+| 列表轮询 30–60s | 未实现 | 前端一次性 fetch；DDR-005 |
+
 ## 附B：通用验收标准
 
 1. **一句话测试**：给 PM/领导看风险与矛盾、让他们 3 步内处置——已可通过

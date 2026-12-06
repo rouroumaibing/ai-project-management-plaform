@@ -23,7 +23,7 @@ PIDS=()
 "$BIN/signald" -addr=:18083 & PIDS+=($!)
 "$BIN/actiond" -addr=:18084 & PIDS+=($!)
 "$BIN/authd" -addr=:18087 -users=fixtures/auth-users.json & PIDS+=($!)
-"$BIN/dashboardd" -addr=:18086 -semantic=http://127.0.0.1:18082 -connector=http://127.0.0.1:18081 -auth=http://127.0.0.1:18087 & PIDS+=($!)
+"$BIN/dashboardd" -addr=:18086 -semantic=http://127.0.0.1:18082 -connector=http://127.0.0.1:18081 -action=http://127.0.0.1:18084 -signal=http://127.0.0.1:18083 -auth=http://127.0.0.1:18087 & PIDS+=($!)
 trap 'for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done' EXIT
 
 wait_http() {
@@ -54,6 +54,34 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18086/api/metric?
 [ "$CODE" = 401 ] || { echo "FAIL: 无凭证 API 应 401，实际 $CODE"; exit 1; }
 echo "OK: 无凭证 401，身份由平台签发"
 
+echo "== 浏览器会话登录（账号密码 → HttpOnly Cookie，无前端 token）=="
+COOKIE_JAR=$(mktemp)
+LOGIN_BODY=$(curl -sf -c "$COOKIE_JAR" -X POST http://127.0.0.1:18086/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u-zhangsan","password":"dev-password-2026"}')
+echo "$LOGIN_BODY" | grep -q '"user":"u-zhangsan"' || { echo "FAIL: 账号密码登录失败"; exit 1; }
+grep -q 'aipm_session' "$COOKIE_JAR" || { echo "FAIL: 未下发会话 Cookie"; exit 1; }
+curl -sf -b "$COOKIE_JAR" 'http://127.0.0.1:18086/api/metric?name=risks_open_s0s1&project=project-alpha' | grep -q '"count":2' || { echo "FAIL: Cookie 身份未注入语义层"; exit 1; }
+curl -sf -b "$COOKIE_JAR" http://127.0.0.1:18086/auth/session | grep -q '"user":"u-zhangsan"' || { echo "FAIL: 会话校验失败"; exit 1; }
+BAD_PW=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:18086/auth/login \
+  -H 'Content-Type: application/json' -d '{"user_id":"u-zhangsan","password":"wrong"}')
+[ "$BAD_PW" = 401 ] || { echo "FAIL: 错误口令应 401，实际 $BAD_PW"; exit 1; }
+curl -sf -X POST -b "$COOKIE_JAR" http://127.0.0.1:18086/auth/logout >/dev/null
+AFTER_LOGOUT=$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIE_JAR" http://127.0.0.1:18086/auth/session)
+[ "$AFTER_LOGOUT" = 401 ] || { echo "FAIL: 退出后会话应失效，实际 $AFTER_LOGOUT"; exit 1; }
+rm -f "$COOKIE_JAR"
+echo "OK: 登录/Cookie 注入/错误口令拒绝/退出失效全链路通过"
+
+echo "== 默认账号 admin/admin 登录 =="
+ADMIN_JAR=$(mktemp)
+ADMIN_LOGIN=$(curl -sf -c "$ADMIN_JAR" -X POST http://127.0.0.1:18086/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"admin","password":"admin"}')
+echo "$ADMIN_LOGIN" | grep -q '"user":"admin"' || { echo "FAIL: 默认账号登录失败"; exit 1; }
+curl -sf -b "$ADMIN_JAR" 'http://127.0.0.1:18086/api/metric?name=risks_open_s0s1&project=project-alpha' | grep -q '"count":2' || { echo "FAIL: 默认账号无项目可见性"; exit 1; }
+rm -f "$ADMIN_JAR"
+echo "OK: 默认账号 admin/admin 可登录并读取项目数据"
+
 echo "== connector 同步 =="
 SYNC=$(curl -sf -X POST http://127.0.0.1:18081/sync)
 echo "$SYNC"
@@ -83,6 +111,17 @@ echo "$METRIC" | grep -q '"count":2' || { echo "FAIL: 指标计数应为 2 且�
 SIGNALS=$(curl -sf "http://127.0.0.1:18086/api/signals?project=project-alpha" -H "Authorization: Bearer $TOKEN_PM")
 echo "$SIGNALS" | grep -q 'contradiction' || { echo "FAIL: 信号缺失矛盾类型"; exit 1; }
 
+echo "== 信号状态机经网关（恢复 → 认领 → 冻结）=="
+curl -sf -X POST "http://127.0.0.1:18086/signal/resume-stale?project=project-alpha" \
+  -H "Authorization: Bearer $TOKEN_PM" -d '["sheet:stale"]'
+echo
+SIGNALS2=$(curl -sf "http://127.0.0.1:18086/api/signals?project=project-alpha" -H "Authorization: Bearer $TOKEN_PM")
+SIG_ID=$(printf '%s' "$SIGNALS2" | python3 -c 'import json,sys; rows=json.load(sys.stdin); pick=next((r for r in rows if r.get("status") in ("new","triaged") and (r.get("ext") or {}).get("kind") != "staleness"), None); print(pick["id"] if pick else "")')
+[ -n "${SIG_ID}" ] || { echo "FAIL: 无可用于分诊的信号"; exit 1; }
+curl -sf -X POST "http://127.0.0.1:18086/signal/triage?id=${SIG_ID}" -H "Authorization: Bearer $TOKEN_PM" >/dev/null
+curl -sf -X POST "http://127.0.0.1:18086/signal/freeze?id=${SIG_ID}&source=sheet" -H "Authorization: Bearer $TOKEN_PM" >/dev/null
+echo "OK: 信号恢复/认领/冻结经网关可用"
+
 echo "== 越权断言（公司级不裁员个人任务层）=="
 EXECROWS=$(curl -sf "http://127.0.0.1:18086/api/entities?project=project-alpha" -H "Authorization: Bearer $TOKEN_EXEC")
 echo "$EXECROWS" | grep -q '"type":"task"' && { echo "FAIL: exec 不应看到任务层"; exit 1; }
@@ -105,6 +144,38 @@ echo "$RENDER" | grep -q "class='num'>2<" || { echo "FAIL: 带白名单 PM 看�
 echo "== 看板渲染（PM 但无项目白名单 = 零可见）=="
 RENDER_NO_SCOPE=$(curl -sf http://127.0.0.1:18086/render -H "Authorization: Bearer $TOKEN_NOSCOPE")
 echo "$RENDER_NO_SCOPE" | grep -q "class='num'>0<" || { echo "FAIL: 无白名单 PM 看板指标应为 0"; exit 1; }
+
+echo "== 新端点：Spec 注册表 / 实体详情 / 字段回放 =="
+SPECS=$(curl -sf http://127.0.0.1:18086/api/specs -H "Authorization: Bearer $TOKEN_PM")
+echo "$SPECS" | grep -q '"default":"default"' || { echo "FAIL: /api/specs 未返回默认 Spec"; exit 1; }
+ENTITY_ID=$(printf '%s' "$SIGNALS" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["id"])')
+DETAIL=$(curl -sf "http://127.0.0.1:18086/api/entity?id=${ENTITY_ID}&project=project-alpha" -H "Authorization: Bearer $TOKEN_PM")
+echo "$DETAIL" | grep -q '"id"' || { echo "FAIL: 实体详情不可用"; exit 1; }
+curl -sf "http://127.0.0.1:18086/api/provenance?id=${ENTITY_ID}&project=project-alpha&field=status" \
+  -H "Authorization: Bearer $TOKEN_PM" | head -c 200
+echo
+echo "OK: Spec 元数据 / 实体详情 / 字段回放可用"
+
+echo "== 伪造用户组头不得扩大 PM 可见范围 =="
+FORGED=$(curl -sf "http://127.0.0.1:18086/api/entities?project=project-alpha" \
+  -H "Authorization: Bearer $TOKEN_NOSCOPE" -H 'X-Caller-Groups: group-alpha')
+[ "$FORGED" = "null" ] || [ "$FORGED" = "[]" ] || { echo "FAIL: 伪造组头扩大了可见范围: $FORGED"; exit 1; }
+echo "OK: 网关 strip 伪造组头，无白名单 PM 零可见"
+
+echo "== 动作层经网关 + 执行门默认关闭 =="
+curl -sf "http://127.0.0.1:18086/action/touchpoints?project=project-alpha" -H "Authorization: Bearer $TOKEN_PM" >/dev/null
+curl -sf "http://127.0.0.1:18086/action/effects?project=project-alpha" -H "Authorization: Bearer $TOKEN_PM" >/dev/null
+curl -sf "http://127.0.0.1:18086/action/actionable-rate?project=project-alpha" -H "Authorization: Bearer $TOKEN_PM" >/dev/null
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+  "http://127.0.0.1:18086/action/plan-real?project=project-alpha&source=tracker" \
+  -H "Authorization: Bearer $TOKEN_PM")
+[ "$CODE" != 200 ] || { echo "FAIL: 真实触达执行门默认应关闭"; exit 1; }
+echo "OK: 动作层只读端点可用，真实计划默认被拒（HTTP ${CODE}）"
+
+echo "== 查询 CLI 与 curl 同参一致 =="
+CLI_OUT=$("$BIN/aipmctl" -gateway http://127.0.0.1:18086 -token "$TOKEN_PM" metric risks_open_s0s1 project-alpha)
+echo "$CLI_OUT" | grep -q '"count":2' || { echo "FAIL: CLI 与网关契约不一致"; exit 1; }
+echo "OK: aipmctl 与 curl 同参返回一致"
 
 echo "== WORM 库外锚定（隔离 database 的干净链）=="
 ANCHOR_DIR=/tmp/aipm-smoke-anchors

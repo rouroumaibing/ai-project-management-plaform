@@ -121,6 +121,9 @@ func TestConfirm_GeneratesLinkedRisk(t *testing.T) {
 	if len(sigs) != 1 {
 		t.Fatalf("signals = %d, want 1", len(sigs))
 	}
+	if err := eng.TriageSignal(ctx, "pm", sigs[0].ID); err != nil {
+		t.Fatalf("triage: %v", err)
+	}
 	riskID, err := eng.ConfirmSignal(ctx, "pm", sigs[0].ID, "risk")
 	if err != nil {
 		t.Fatalf("confirm: %v", err)
@@ -170,6 +173,9 @@ func TestDismiss_RequiresReason(t *testing.T) {
 	if err := eng.DismissSignal(ctx, "pm", sigID, "other", ""); err == nil {
 		t.Fatal("other without note must fail")
 	}
+	if err := eng.TriageSignal(ctx, "pm", sigID); err != nil {
+		t.Fatalf("triage: %v", err)
+	}
 	// 合法驳回
 	if err := eng.DismissSignal(ctx, "pm", sigID, "duplicate", ""); err != nil {
 		t.Fatalf("valid dismiss: %v", err)
@@ -209,5 +215,105 @@ func TestStalenessAndProcessFacts(t *testing.T) {
 	created, err := eng.DetectStaleness(ctx, "engine", proj, []string{"sheet:stale", "sheet:stale"})
 	if err != nil || len(created) != 1 {
 		t.Fatalf("staleness = %d err=%v, want 1", len(created), err)
+	}
+}
+
+// G9：显式 triage 中间态、盲区冻结与恢复重入队；终态不得被冻结/确认。
+func TestSignalStateMachine_TriageFreezeResume(t *testing.T) {
+	ctx := context.Background()
+	proj := "proj-sm-" + fmt.Sprint(time.Now().UnixNano())
+	seed(t, proj, "tracker", "SM1-"+proj, "状态机风险", "open", "u-pm", map[string]any{"severity": "S0"})
+	seed(t, proj, "sheet", "SM2-"+proj, "状态机风险", "open", "u-pm", map[string]any{"severity": "S1"})
+	eng := NewEngine(store)
+	ids, err := eng.Scan(ctx, "engine", proj)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("scan = %v err=%v, want 1 signal", ids, err)
+	}
+	sigID := ids[0]
+	if _, err := eng.ConfirmSignal(ctx, "pm", sigID, "risk"); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("confirm before triage must fail, got %v", err)
+	}
+	if err := eng.TriageSignal(ctx, "pm", sigID); err != nil {
+		t.Fatalf("triage: %v", err)
+	}
+	if err := eng.TriageSignal(ctx, "pm", sigID); err != nil {
+		t.Fatalf("repeat triage must be idempotent: %v", err)
+	}
+	if err := eng.FreezeSignal(ctx, "pm", sigID, "sheet"); err != nil {
+		t.Fatalf("freeze: %v", err)
+	}
+	if _, err := eng.ConfirmSignal(ctx, "pm", sigID, "risk"); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("confirm frozen signal must fail, got %v", err)
+	}
+	resumed, err := eng.ResumeStaleSignals(ctx, "pm", proj, []string{"sheet:stale"})
+	if err != nil || resumed != 1 {
+		t.Fatalf("resume = %d err=%v, want 1", resumed, err)
+	}
+	sig, err := eng.loadSignal(ctx, sigID)
+	if err != nil || sig.Status != SigNew {
+		t.Fatalf("resumed status = %v err=%v, want new", sig, err)
+	}
+	if err := eng.TriageSignal(ctx, "pm", sigID); err != nil {
+		t.Fatalf("re-triage after resume: %v", err)
+	}
+	if _, err := eng.ConfirmSignal(ctx, "pm", sigID, "risk"); err != nil {
+		t.Fatalf("confirm after re-triage: %v", err)
+	}
+}
+
+// G9：盲区进入时冻结既有非终态信号，且仍保留独立 staleness 信号；来源恢复后自动重入队。
+func TestStalenessFreezesExistingSignal(t *testing.T) {
+	ctx := context.Background()
+	proj := "proj-frz-" + fmt.Sprint(time.Now().UnixNano())
+	seed(t, proj, "tracker", "FR1-"+proj, "盲区冻结风险", "open", "u-pm", map[string]any{"severity": "S0"})
+	seed(t, proj, "sheet", "FR2-"+proj, "盲区冻结风险", "open", "u-pm", map[string]any{"severity": "S1"})
+	eng := NewEngine(store)
+	ids, err := eng.Scan(ctx, "engine", proj)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("scan = %v err=%v, want 1 signal", ids, err)
+	}
+	if _, err := eng.DetectStaleness(ctx, "engine", proj, []string{"sheet:stale"}); err != nil {
+		t.Fatalf("staleness: %v", err)
+	}
+	sig, err := eng.loadSignal(ctx, ids[0])
+	if err != nil || sig.Status != SigStaleFrozen {
+		t.Fatalf("frozen signal = %+v err=%v, want stale_frozen", sig, err)
+	}
+	sigs, _ := store.QueryEntities(ctx, ledger.EntityFilter{Project: proj, Type: "signal"})
+	var stale int
+	for _, s := range sigs {
+		if fmt.Sprintf("%v", s.Ext[ledger.ExtKind]) == KindStaleness {
+			stale++
+		}
+	}
+	if stale != 1 {
+		t.Fatalf("staleness signals = %d, want 1", stale)
+	}
+	resumed, err := eng.ResumeStaleSignals(ctx, "pm", proj, []string{"sheet:stale"})
+	if err != nil || resumed != 1 {
+		t.Fatalf("resume = %d err=%v, want 1", resumed, err)
+	}
+}
+
+// B5b：字段级 provenance 冲突生成 signal，且重复检测幂等。
+func TestProvenanceConflictSignal(t *testing.T) {
+	ctx := context.Background()
+	proj := fmt.Sprintf("prov-signal-%d", time.Now().UnixNano())
+	id := seed(t, proj, "tracker", "prov-1", "provenance risk", "open", "u-a",
+		map[string]any{"severity": "S1"})
+	if err := store.AppendProvenance(ctx, "engine", id, "target_date", "tracker", "prov-1", "2026-12-20", time.Now()); err != nil {
+		t.Fatalf("append tracker: %v", err)
+	}
+	if err := store.AppendProvenance(ctx, "engine", id, "target_date", "sheet", "prov-1", "2027-01-15", time.Now()); err != nil {
+		t.Fatalf("append sheet: %v", err)
+	}
+	eng := NewEngine(store)
+	ids, err := eng.DetectProvenanceConflicts(ctx, "engine", proj)
+	if err != nil || len(ids) != 1 {
+		t.Fatalf("conflict signals = %d err=%v, want 1", len(ids), err)
+	}
+	again, err := eng.DetectProvenanceConflicts(ctx, "engine", proj)
+	if err != nil || len(again) != 1 || again[0] != ids[0] {
+		t.Fatalf("rescan = %v err=%v, want same id %s", again, err, ids[0])
 	}
 }

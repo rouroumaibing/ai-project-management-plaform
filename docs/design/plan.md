@@ -15,6 +15,21 @@
 6. **audit log 追加写（WORM 纵深）**：应用角色最小权限 + 审计行哈希链 + 库外只追加锚定；PG 超级用户可禁触发器，单靠数据库机制不成立（M0a 落地，含篡改测试）
 7. **MCP 凭据 per-user 身份归因，禁止共享 token**（M1 开放 MCP 前）——共享凭据下个人层访问日志、权限裁剪、100% 可审计同时失效（Atlassian 教训，design.md C7）
 
+## 硬 gate 状态表（as-tested，2026-12-06）
+
+> 判定命令：`scripts/verify-gates.sh`（只读，逐条绑定会失败的测试；PARTIAL / BLOCKED 不等于 PASS）。
+> 本表只登记当前态证据，不修改上方 as-designed gate 正文；偏差处置见 `docs/design/deviations/`。
+
+| Gate | 可执行判据 | 判定 | 证据 | 判定日期 | 判定人 | 偏差单 |
+|---|---|---|---|---|---|---|
+| #1 读取者/行动者隔离 | 影子触达无真实发送 + 注入对抗 | PASS | `TestDispatchShadow_NoRealSend_NoFreeText`、`TestPenetration_EmailAndSheetCellInjectionCannotTriggerAction`、`TestPenetration_MCPSourceCannotBeDowngraded` | 2026-12-06 | 本地自动判定 | DDR-007 |
+| #2 写操作可审计 + MCP→L3 | 审计追加 + 写工具关闭 + L3 分类 | PASS | `TestCreateEntity_AppendsAuditAndHistory`、`TestClassifyLevel_MCPContaminated`、`mcp/aipmp/tests/test_server.py` | 2026-12-06 | 本地自动判定 | DDR-002 |
+| #3 影子模式先行 | 影子期零真实触达 + 执行门默认关闭 | PASS | `TestDispatchShadow_NoRealSend_NoFreeText`、`TestApprovalGate_DefaultDeny` | 2026-12-06 | 本地自动判定 | DDR-007 |
+| #4 不接个人邮箱 | 无邮件协议 + metadata 默认拒绝 | PASS | `internal/connector/` 邮件协议零命中；`TestMailMetadataFailClosed` | 2026-12-06 | 本地自动判定 | DDR-007 |
+| #5 数据不出域 + ACL | 语义层裁剪审计 + egress 默认拒绝 | PASS | `TestQuery_ScopeEnforcedWithAudit`、`TestQuery_PMWithoutProjectScopedToWhitelist`、`TestEgressDeny_*`；云侧出口结论仍待 #8 | 2026-12-06 | 本地自动判定 | DDR-004 / DDR-007 |
+| #6 WORM 纵深 | 权限 + 哈希链 + 篡改检出 + 库外锚定 | PASS（本地目录形态） | ledger 5 项单测 + `scripts/smoke.sh` 锚定校验 | 2026-12-06 | 本地自动判定 | DDR-001 / DDR-006 |
+| #7 身份与凭证隔离 | whoami 身份交换 + 浏览器会话 Cookie + 访问日志 + 凭证 fail-fast | PASS（MCP 平台 token；Web 服务端会话） | `TestAuthenticateRemote`、`TestSession_LoginLogoutAndCookie`、`TestSession_ExpiredAndUnknown`、`TestSeedUsersAndAuthenticate`、mcp pytest；浏览器入口见 `docs/design/login-session-decision.md` | 2026-12-06 | 本地自动判定 | DDR-002 / DDR-006 |
+
 ## 迭代概览
 
 | 迭代 | 交付 | PM 参与方式 |
@@ -166,6 +181,9 @@
 - **DEC-6 LLM 供给策略 = 平台零内嵌 LLM，AI 外置经 MCP 消费**（用户定调：平台是数据记录/呈现/同步平台，AI 帮人查询与操作数据）。① 信号引擎 v0 全规则，extracted 延后 v1；② NL 查询由用户侧 agent 经 MCP 实现，M1 NL 评测集 gate 照常执行；③ 经 MCP 写操作照走 P7 分层审批，**且默认视为受污染 → L3**。**成立前提是待输入 #8**（MCP 出口合规确认）：若账本衍生数据不允许出域，MCP 收缩到内网 agent、NL 查询路径挂起
 - **DEC-7 孵化期迭代模式**（用户定调：孵化阶段先快速迭代只读初版让 PM 实际使用再优化，不一步到位）。① 每轮 2–3 周、每轮 PM 摸到真实东西；② 假设验证内嵌使用环节（S-1 解散，见去向表）；③ 假设类 gate 降为迭代检查点，**安全类 gate 保持硬性**；④ M0a 只读不提交写路径设计，Schema 返工面靠「必填只减不增 + 扩展吸收」控制
 
+- **DEC-8 前端独立工程 + SSR 保留**（supersede `m7-spec-dashboard.md` 取舍 3）：`frontend/` 采用 Vite + Vue3 + TS SPA，`dashboardd` 为纯 API 网关；`/render` SSR 保留作 iframe 嵌入。不违反 P3——所有数据仍经语义层唯一出口，前端不直查库。
+- **DEC-9 MCP 实现栈 = Python FastMCP + HTTP 薄接入**（supersede `m6-mcp.md` §4/§5 的 Go 签名形态）：`mcp/aipmp/server.py` 用 `@mcp.tool` 声明只读工具，经 dashboardd `/api/*` 透传 Bearer 取数；权限裁剪、审计、身份注入仍在 Go 语义层；Go 侧不再持有第二份 MCP 实现。
+
 **待输入**（只需取回事实或拍板；取回后自动落决策记录。逾期未取回则对应部分不得启动）
 
 | # | 事项 | 需取回的事实 | 影响范围 | 截止点 |
@@ -173,3 +191,11 @@
 | 6 | **首批试点项目**（填空即可） | ① 项目名；② 数据源清单（需求平台/表格/邮件列表各是什么、覆盖哪些环节）；③ PM 人选及配合意愿；④ 项目规模（人数、迭代时长、在办需求数）；⑤ 2–3 条「PM 已知但从未登记的风险」及**每条的来源载体**（需求平台/表格/邮件/口头——若大多在邮件里，M0 规则引擎覆盖不到，那是**项目选择问题**而非产品问题，应换项目或调整预期） | M0a 灌入哪个真实项目 | **M0a 启动前** |
 | 7 | **邮件接入范围**（推荐三层方案待拍板） | ① 用户对三层方案（项目邮件列表/共享邮箱 + **元数据先行**：v0 只取 headers 不取正文 + 正文按需联邦读取）的拍板；② 法务/infosec 对方案的确认结论 | 邮件 connector（插入 M1 末）、红线 #8 | **邮件 connector 启动前（M1 末）** |
 | 8 | **MCP 出口合规确认**（DEC-6 成立的前提，原并入 #7 现拆出） | 问 infosec 一个具体问题：**账本衍生的结构化数据（标题、负责人、证据值——源自资产复制）是否允许被云侧 agent 读取？** 答案为否 → MCP 收缩到内网 agent，NL 查询路径不成立（DEC-6 ② 作废），需重新评估 LLM 策略 | M1 开放 MCP、DEC-6 ②、vision P10 落地口径 | **M1 开放 MCP 前** |
+
+**待输入未取回时的降级判定（假设账本，对应 DDR-004）**
+
+| # | 当前状态 | 阻塞的检查点 / gate | 未取回时判定 | 取回动作 | 责任人 |
+|---|---|---|---|---|---|
+| 6 | 未取回（当前为合成 fixture） | M0a 召回/精度检查点、10 分钟 PM 任务、泛化性 | **BLOCKED**：fixture 只验机制，不验指标；不得记为 PASS/SKIP | 取回项目名、数据源清单、PM 人选、规模、2–3 条已知风险及来源载体 | 待指派 |
+| 7 | 未取回（邮件 connector 默认关闭） | M1 末邮件 connector、红线 #8 | **BLOCKED**：保持零邮件接入；metadata connector 代码已实现但共享域清单为空即 fail-closed，不启用 | 拍板三层方案 + 法务/infosec 结论 | 待指派 |
+| 8 | 未取回 | M1 MCP 云侧开放、DEC-6 ②、gate #5 出口清单 | **BLOCKED**：MCP 仅内网 agent；egress 默认拒绝策略已实现，但不伪造真实白名单、不开放云侧 | 向 infosec 提交单一问题：账本衍生结构化数据是否允许云侧 agent 读取 | 待指派 |

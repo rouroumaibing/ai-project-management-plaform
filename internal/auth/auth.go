@@ -24,13 +24,16 @@ type Identity struct {
 	User     string   `json:"user"`
 	Role     string   `json:"role"`
 	Projects []string `json:"projects"`
+	Groups   []string `json:"groups,omitempty"`
 }
 
 type userFile struct {
 	UserID   string   `json:"user_id"`
 	Role     string   `json:"role"`
 	Projects []string `json:"projects"`
+	Groups   []string `json:"groups"`
 	Token    string   `json:"token"`
+	Password string   `json:"password,omitempty"` // 浏览器登录口令；仅在 secret 文件中出现明文
 	Active   bool     `json:"active"`
 }
 
@@ -58,14 +61,24 @@ func SeedUsers(ctx context.Context, pool *pgxpool.Pool, path string) (int, error
 			return 0, fmt.Errorf("user_id and token required (file %s)", path)
 		}
 		projects, _ := json.Marshal(u.Projects)
+		groups, _ := json.Marshal(u.Groups)
 		h := sha256.Sum256([]byte(u.Token))
+		var pwHash []byte
+		if u.Password != "" {
+			pwHash, err = HashPassword(u.Password)
+			if err != nil {
+				return 0, fmt.Errorf("user %q: %w", u.UserID, err)
+			}
+		}
 		if _, err := pool.Exec(ctx, `
-			insert into auth_users (user_id, role, projects, token_hash, active)
-			values ($1, $2, $3::jsonb, $4, $5)
+			insert into auth_users (user_id, role, projects, groups, token_hash, password_hash, active)
+			values ($1, $2, $3::jsonb, $4::jsonb, $5, $6, $7)
 			on conflict (user_id) do update set
 			  role = excluded.role, projects = excluded.projects,
-			  token_hash = excluded.token_hash, active = excluded.active`,
-			u.UserID, u.Role, projects, h[:], u.Active); err != nil {
+			  groups = excluded.groups,
+			  token_hash = excluded.token_hash, password_hash = excluded.password_hash,
+			  active = excluded.active`,
+			u.UserID, u.Role, projects, groups, h[:], pwHash, u.Active); err != nil {
 			return 0, fmt.Errorf("seed user %q: %w", u.UserID, err)
 		}
 	}
@@ -79,15 +92,18 @@ func Authenticate(ctx context.Context, pool *pgxpool.Pool, token string) (Identi
 	}
 	h := sha256.Sum256([]byte(token))
 	var id Identity
-	var projects []byte
+	var projects, groups []byte
 	err := pool.QueryRow(ctx, `
-		select user_id, role, projects from auth_users where token_hash = $1 and active`,
-		h[:]).Scan(&id.User, &id.Role, &projects)
+		select user_id, role, projects, groups from auth_users where token_hash = $1 and active`,
+		h[:]).Scan(&id.User, &id.Role, &projects, &groups)
 	if err != nil {
 		return Identity{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}
 	if err := json.Unmarshal(projects, &id.Projects); err != nil {
 		return Identity{}, fmt.Errorf("decode projects for %q: %w", id.User, err)
+	}
+	if err := json.Unmarshal(groups, &id.Groups); err != nil {
+		return Identity{}, fmt.Errorf("decode groups for %q: %w", id.User, err)
 	}
 	return id, nil
 }

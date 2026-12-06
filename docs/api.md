@@ -6,27 +6,42 @@
 
 ## 身份认证（plan.md gate #7：禁止共享凭据）
 
-所有 `/api/*`、`/connect/*`、`/render` 必须带 `Authorization: Bearer <token>`。
-token 由平台身份服务 `authd`（:8087）校验：`POST /auth/whoami` 返回 `{user, role, projects}`。
+两条入口，身份都在服务端计算，前端与内部服务都不自报：
 
-- 浏览器：`X-Caller-*` 头**不再由前端提供**。网关验证 token 后删除这些头，再注入自身计算的可信身份；伪造头无效（smoke 有断言）。
-- MCP：每个 agent 实例自己的 `.env`（`cmd/mcpd/.env`，已 gitignore）提供 `AIPM_MCP_TOKEN` / `AIPM_AUTH_URL`，启动时经 whoami 交换为同一 `Caller`；模板 `cmd/mcpd/.env.example` 入库，真实凭证永不入库。
-- DB 只存 `sha256(token)`；明文 token 只在注入的 secret 文件中。
-- dev fixture（`fixtures/auth-users.json`）仅供本地冒烟，**禁止用于生产**。
+| 调用方 | 凭证 | 校验路径 |
+|---|---|---|
+| 浏览器（第一方 Web） | 账号密码 → `aipm_session` Cookie（HttpOnly + SameSite=Strict；生产加 Secure 与 `__Host-` 前缀） | `/auth/login` → `/auth/session` → 网关注入可信身份 |
+| MCP / CLI | 个人 Bearer token（来自各自 `.env`，不入库） | `/auth/whoami` → 网关注入可信身份 |
+
+依据 RFC 10017 §6.1：同源第一方 Web 应用使用 session authentication，不把 bearer token 交给浏览器；
+RFC 9700 禁用 Password Grant / Implicit 与浏览器长期持 token。口令在 secret 文件中以 bcrypt 哈希落库，
+会话凭证库内只存 `sha256(token)`；密码连续失败 5 次锁定 15 分钟（单机，生产需分布式限流）。
+
+- `X-Caller-*` 头**从不由前端提供**：网关验证后删除这些头，再注入自身计算的可信身份；伪造头无效。
+- 独立部署跨源时网关返回 `Access-Control-Allow-Credentials: true`，且只允许 `-cors-origins` 中精确列出的 origin。
+- dev fixture（`fixtures/auth-users.json`）仅供本地冒烟，**禁止用于生产**（含演示口令）。
 
 | 失败 | 状态 |
 |---|---|
-| 无/错/失效 token | 401 |
+| 无/错/失效会话或 token | 401 |
+| 错误口令 / 账号锁定 | 401（不区分，防探测） |
 | 查他人访问日志 | 403 |
 
 ## 端点（均经 dashboardd :8086）
 
-### POST /auth/whoami（经反代）
-请求头 `Authorization: Bearer <token>`，返回：
-```json
-{ "user": "u-zhangsan", "role": "pm", "projects": ["project-alpha"] }
-```
-网关自有的 `Bearer` 校验复用同一实现（`internal/auth.AuthenticateRemote`）。
+### POST /auth/login（经反代，公开）
+请求 `{ "user_id": "admin", "password": "admin" }`，返回身份 JSON，并下发会话 Cookie。
+本地默认演示账号为 `admin` / `admin`（PM，可见 project-alpha）；`u-zhangsan`、`u-exec` 等账号保留用于冒烟与管理层遮蔽验证。这些口令仅用于本地 fixture，生产由 IdP/secret 提供。
+Cookie 属性：`Path=/`、`HttpOnly`、`SameSite=Strict`，生产环境由 `AIPM_COOKIE_SECURE=true` 追加 `Secure` 与 `__Host-` 前缀。
+
+### POST /auth/logout（经反代）
+撤销服务端会话并清除 Cookie；退出后旧 Cookie 立即失效。
+
+### GET /auth/session（经反代，前端会话校验）
+携带会话 Cookie，返回 `{ "user", "role", "projects", "groups" }`；401 表示未登录或已过期。
+
+### POST /auth/whoami（经反代，MCP/CLI）
+请求头 `Authorization: Bearer <token>`，返回同样结构。网关自有校验复用 `internal/auth.AuthenticateRemote`。
 
 ### GET /api/entities?project=&type=
 返回 `EntityRow[]`（按调用者裁剪；`type` 可选：requirement/task/risk/issue/signal 等）。
@@ -84,6 +99,60 @@ iframe 无法携带自定义头，前端经 `fetch` + `iframe.srcdoc` 注入渲�
 
 ### GET /healthz
 网关探活，返回 `ok`。**dashboardd 不再托管静态文件**（`/` 返回 404，前后端分离硬边界）。
+
+### GET /api/specs
+返回 Spec 注册表元数据（只读）。注册 ≠ 发布：切换默认 Spec 是部署期 `-spec-name` 显式动作。
+```json
+{ "names": ["backup", "default"], "default": "default" }
+```
+
+### GET /api/entity?id=&project=
+返回单个实体（`EntityRow` 或 `null`）。与列表共用语义层 scope 裁剪；越权返回 `null` 而非 404，
+避免暴露实体存在性。个人任务明细同样写个人访问日志。
+
+### GET /api/provenance?id=&project=&field=
+返回该实体某字段的全部来源原值（字段级证据回放；原值并陈，不静默裁决）。
+实体不可见时返回空数组。
+```json
+[{ "field": "status", "source_system": "tracker", "source_ref": "REQ-101",
+   "value": "in_progress", "as_of": "2026-12-06T00:00:00Z" }]
+```
+
+### 动作层 `/action/*`（经 dashboardd 反代 actiond）
+所有写操作同经 Bearer 身份校验；网关注入可信 `X-Caller-User`，执行门在 actiond 服务端。
+
+| 方法 | 端点 | 语义 |
+|---|---|---|
+| GET | `/action/touchpoints?project=&limit=` | 触达记录（结构化 KV 投影，无自由文本） |
+| POST | `/action/evaluate?project=` | 规则评估，幂等建偏差 |
+| POST | `/action/dispatch?project=&source=` | 影子触达，零真实发送 |
+| POST | `/action/transition?id=&to=` | 偏差状态机 |
+| POST | `/action/plan-real?project=&source=` | 生成真实计划 + 效果意图，**不发送**；受 `AIPM_REAL_TOUCH` 执行门控制 |
+| POST | `/action/approve?id=&decision=&reason=&correlation=` | 人工决定（approved/rejected），与模型提议分记录 |
+| POST | `/action/dispatch-approved?correlation=` | 先全量校验审批再发送；无发送通道时拒绝 |
+| GET | `/action/effects?project=` | 效果意图状态与 correlation ID |
+| GET | `/action/actionable-rate?project=` | 可行动率（分母含未处置） |
+
+默认：`AIPM_REAL_TOUCH` 未设置 ⇒ 计划与分发均失败；`AIPM_TOUCH_SENDER` 未设置 ⇒ 无发送通道。
+两个开关必须同时显式打开，且 L2/L3 必须审批，才可能产生真实动作。
+
+### 信号层 `/signal/*`（经 dashboardd 反代 signald）
+
+所有写操作经 Bearer 身份校验；状态机在 signald 服务端执行，前端不能绕过 `new → triaged → confirmed/dismissed`。
+
+| 方法 | 端点 | 语义 |
+|---|---|---|
+| POST | `/signal/scan?project=` | 矛盾扫描（兼容入口；常用列表走 `/api/signals`） |
+| POST | `/signal/staleness?project=` | 盲区转 staleness 信号，并冻结来源命中的既有信号 |
+| POST | `/signal/process-facts?project=` | 过程事实检出 |
+| POST | `/signal/triage?id=` | `new → triaged`，重复认领幂等 |
+| POST | `/signal/confirm?id=&as=risk|issue` | 仅 `triaged` 可确认，生成 risk/issue 并双向挂链 |
+| POST | `/signal/dismiss?id=&reason=&note=` | 仅 `triaged` 可驳回；`other` 必附文本 |
+| POST | `/signal/freeze?id=&source=` | `new|triaged → stale_frozen`，冻结期禁止假确认/假驳回 |
+| POST | `/signal/resume?id=` | `stale_frozen → new`，重新进入分诊队列 |
+| POST | `/signal/resume-stale?project=` | body 为来源数组（如 `["sheet:stale"]`），批量恢复冻结信号 |
+
+`stale_frozen` 是计时暂停态，不是终态；恢复后必须重新 triage 才能确认/驳回。
 
 ## 错误约定
 

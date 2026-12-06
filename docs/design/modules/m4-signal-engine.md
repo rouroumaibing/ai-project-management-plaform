@@ -105,7 +105,7 @@ func ListOpenSignals(ctx, caller Caller, filter SignalFilter) ([]Signal, error)
 
 **资源闭环**：规则扫描无长驻资源（contradiction 随写事件、process_fact 用调度器槽位）；信号草稿内存对象即用即弃；fixture 回放测试无外部资源。
 
-## 7. 一致性校验
+## 7. 设计自洽检查（非实现验收）
 
 - 概念一致性：信号/盲区/处置分类/可行动率/原值 全部引用全局概念空间 ✅
 - 概念封装：对外接口用 Signal/Rule 概念命名，不暴露账本内部表结构 ✅
@@ -121,3 +121,14 @@ func ListOpenSignals(ctx, caller Caller, filter SignalFilter) ([]Signal, error)
 | 日期 | 变更内容 | 原因 |
 |---|---|---|
 | 2026-12-05 | 初版 | 从 design.md B3.6/D1 与 plan.md M2 落地为模块设计 |
+
+## 9. 实现状态（as-built，2026-12-06）
+
+> 本节只登记当前态，不修改 §1–§8 的 as-designed 正文；偏差见 `../deviations/`。
+
+| 项 | 状态 | 证据 / 落点 |
+|---|---|---|
+| 规则信号 contradiction / staleness / process_fact | 已实现 | `TestScan_DetectsContradiction`、`TestStalenessAndProcessFacts` |
+| 确认/驳回与关联风险 | 已实现 | `TestConfirm_GeneratesLinkedRisk`、`TestDismiss_RequiresReason` |
+| `new → triaged → confirmed/dismissed` 中间态 | 已实现 | `TriageSignal/ConfirmSignal/DismissSignal`；`TestSignalStateMachine_TriageFreezeResume`；DDR-007 |
+| `ListOpenSignals` | 已实现（复用唯一出口） | `GET /api/signals` 经语义层裁剪；`stale_frozen` 冻结与恢复见 `TestStalenessFreezesExistingSignal`；DDR-007 |

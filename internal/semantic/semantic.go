@@ -25,6 +25,7 @@ type Caller struct {
 	User     string
 	Role     string
 	Projects []string // pm 的可见项目清单；dept_lead/exec 为全量
+	Groups   []string // ABAC 属性：来自可信网关注入的用户组（不由前端自报）
 }
 
 // Engine 是语义层引擎。
@@ -53,11 +54,65 @@ func (e *Engine) Query(ctx context.Context, caller Caller, f ledger.EntityFilter
 	return out, nil
 }
 
-// queryAllowed 执行 scope 裁剪：pm 只能查自己 Projects 内的项目。
+// Detail 返回单个实体；走与列表完全相同的 scope 裁剪，越权 = 空结果 + 审计（不暴露存在性）。
+func (e *Engine) Detail(ctx context.Context, caller Caller, id, project string) (*ledger.EntityRow, error) {
+	if id == "" {
+		return nil, fmt.Errorf("entity id required")
+	}
+	rows, err := e.Query(ctx, caller, ledger.EntityFilter{ID: id, Project: project})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	return &rows[0], nil
+}
+
+// FieldProvenance 回放某实体某字段的全部来源原值；先确认实体对调用者可见，越权返回空集。
+func (e *Engine) FieldProvenance(ctx context.Context, caller Caller, id, project, field string) ([]ledger.Provenance, error) {
+	row, err := e.Detail(ctx, caller, id, project)
+	if err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return []ledger.Provenance{}, nil
+	}
+	if field == "" {
+		return nil, fmt.Errorf("field required")
+	}
+	return e.store.ProvenanceFor(ctx, id, field)
+}
+
+// queryAllowed 执行 scope 裁剪：pm 可见 = 项目白名单 ∪ 可信用户组映射；白名单为空且无组 = 零可见。
 // 显式 project 越权 = 空结果 + 审计（防探测）；不带 project 时按白名单逐行过滤，
 // 白名单为空 = 零可见项目（docs/api.md：PM 级需提供 X-Caller-Projects）。
+// visibleProjects 合并直接授权与用户组属性；用户组来自可信网关头，空组不扩大范围。
+func (e *Engine) visibleProjects(ctx context.Context, caller Caller) ([]string, error) {
+	if caller.Role != RolePM {
+		return nil, nil
+	}
+	out := append([]string(nil), caller.Projects...)
+	if len(caller.Groups) > 0 {
+		groupProjects, err := e.store.ProjectsForGroups(ctx, caller.Groups)
+		if err != nil {
+			return nil, fmt.Errorf("group scope: %w", err)
+		}
+		for _, p := range groupProjects {
+			if !contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (e *Engine) queryAllowed(ctx context.Context, caller Caller, f ledger.EntityFilter) ([]ledger.EntityRow, error) {
-	if caller.Role == RolePM && f.Project != "" && !contains(caller.Projects, f.Project) {
+	projects, err := e.visibleProjects(ctx, caller)
+	if err != nil {
+		return nil, err
+	}
+	if caller.Role == RolePM && f.Project != "" && !contains(projects, f.Project) {
 		e.auditDenied(ctx, caller, f, "project_not_in_scope")
 		return nil, nil
 	}
@@ -70,7 +125,7 @@ func (e *Engine) queryAllowed(ctx context.Context, caller Caller, f ledger.Entit
 	}
 	allowed := make([]ledger.EntityRow, 0, len(rows))
 	for _, r := range rows {
-		if contains(caller.Projects, r.ScopeProject) {
+		if contains(projects, r.ScopeProject) {
 			allowed = append(allowed, r)
 		}
 	}
