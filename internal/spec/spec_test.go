@@ -171,3 +171,24 @@ components:
 		t.Fatal("signal rows must expose kind (frontend data surface)")
 	}
 }
+
+// D4（M7 取舍 1）：Spec 文件是唯一真相源。期望值直接来自 specs/iteration-risk-overview.yaml。
+func TestLoad_GitManagedSpecFile(t *testing.T) {
+	path := "../../specs/iteration-risk-overview.yaml"
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("load %s: %v", path, err)
+	}
+	if s.Title != "项目 Alpha 迭代风险总览" || s.Project != "project-alpha" {
+		t.Fatalf("spec header drifted from file: %+v", s)
+	}
+	if len(s.Components) != 3 || s.Components[1].Kind != "contradiction" {
+		t.Fatalf("spec components drifted from file: %+v", s.Components)
+	}
+	if err := engine.Validate(s); err != nil {
+		t.Fatalf("committed spec must validate: %v", err)
+	}
+	if _, err := Load(path + ".missing"); err == nil {
+		t.Fatal("missing spec file must fail loudly (no silent fallback)")
+	}
+}

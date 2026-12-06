@@ -60,7 +60,9 @@
 （空盲区时为 `null`，前端按 `|| []` 兜底。）
 
 ### GET /render?project=
-Spec 服务端渲染 HTML（M7 核心能力，保留）。权限切片随 `X-Caller-Role`；
+Spec 服务端渲染 HTML（M7 核心能力，保留）。Spec 从 Git 管理的 YAML 文件加载（`specs/*.yaml`，
+由 dashboardd `-spec` 指定，缺省 `specs/iteration-risk-overview.yaml`）；启动期加载 + 校验，
+语法错误或指标未注册直接 fail-fast，不产半渲染页。权限切片随 `X-Caller-Role`；
 iframe 无法携带自定义头，前端经 `fetch` + `iframe.srcdoc` 注入身份。
 
 ### GET /healthz

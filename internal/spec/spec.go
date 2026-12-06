@@ -6,6 +6,7 @@ package spec
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -89,6 +90,16 @@ func Parse(data []byte) (Spec, error) {
 		return s, fmt.Errorf("parse spec: %w", err)
 	}
 	return s, nil
+}
+
+// Load 从 Git 管理的 YAML 文件读取 Spec（M7 取舍 1：文件是唯一真相源，平台不另存副本）。
+// 只做 I/O + 解析；指标引用校验由 Engine.Validate 负责（依赖注册表，启动期一次性执行）。
+func Load(path string) (Spec, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Spec{}, fmt.Errorf("read spec %s: %w", path, err)
+	}
+	return Parse(data)
 }
 
 // Render 渲染 HTML。组件级失败 → 错误卡（部分降级），不阻塞整页。

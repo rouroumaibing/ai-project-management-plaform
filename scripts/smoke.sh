@@ -80,6 +80,7 @@ echo "== 看板渲染（带 PM 身份 = 前端真实路径）=="
 RENDER=$(curl -sf http://127.0.0.1:18086/render \
   -H 'X-Caller-User: u-zhangsan' -H 'X-Caller-Role: pm' -H 'X-Caller-Projects: project-alpha')
 echo "$RENDER" | grep -q '全部信号' || { echo "FAIL: 看板缺信号组件"; exit 1; }
+echo "$RENDER" | grep -q '<h1>项目 Alpha 迭代风险总览</h1>' || { echo "FAIL: 看板未加载 specs/ 中的 Spec（仍在用内置示例）"; exit 1; }
 echo "$RENDER" | grep -q "class='num'>2<" || { echo "FAIL: 带白名单 PM 看板指标应为 2"; exit 1; }
 
 echo "== 看板渲染（无身份 = 最小权限 PM，零可见）=="

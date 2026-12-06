@@ -21,6 +21,7 @@ func main() {
 	addr := flag.String("addr", ":8086", "监听地址")
 	semanticAddr := flag.String("semantic", "http://127.0.0.1:8082", "语义层地址（MCP 出口白名单核对对象）")
 	connectorAddr := flag.String("connector", "http://127.0.0.1:8081", "connector 服务地址（盲区横幅数据源）")
+	specPath := flag.String("spec", "specs/iteration-risk-overview.yaml", "看板 Spec 路径（Git 管理的 YAML，唯一真相源）")
 	corsOrigins := flag.String("cors-origins", "http://localhost:5173,http://127.0.0.1:5173",
 		"允许跨源的浏览器端 origin（逗号分隔；前端独立部署时注入生产 origin）")
 	flag.Parse()
@@ -44,10 +45,18 @@ func main() {
 	})
 	specEng := spec.NewEngine(store, sem)
 
+	// Spec 启动时一次性加载 + 校验（Git 文件唯一真相源；语法/指标引用错误 fail-fast，不产半渲染页）。
+	board, err := spec.Load(*specPath)
+	if err != nil {
+		log.Fatalf("load spec: %v", err)
+	}
+	if err := specEng.Validate(board); err != nil {
+		log.Fatalf("validate spec %s: %v", *specPath, err)
+	}
+
 	// 服务端渲染入口（Spec → HTML；权限切片随 header 调用者）
 	http.Handle("/render", cors(*corsOrigins, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// v0 内置示例 Spec；M1 起 Spec 经 Git 管理
-		html, err := specEng.Render(r.Context(), semantic.CallerFromRequest(r, semantic.RolePM), sampleSpec())
+		html, err := specEng.Render(r.Context(), semantic.CallerFromRequest(r, semantic.RolePM), board)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -74,7 +83,7 @@ func main() {
 		_, _ = w.Write([]byte("ok"))
 	})
 
-	log.Printf("dashboardd listening on %s (semantic=%s, cors=%s)", *addr, *semanticAddr, *corsOrigins)
+	log.Printf("dashboardd listening on %s (semantic=%s, spec=%s, cors=%s)", *addr, *semanticAddr, *specPath, *corsOrigins)
 	log.Fatal(http.ListenAndServe(*addr, nil))
 }
 
@@ -100,21 +109,4 @@ func cors(allowed string, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func sampleSpec() spec.Spec {
-	s, err := spec.Parse([]byte(`
-title: 项目 Alpha 风险总览
-project: project-alpha
-components:
-  - type: metric_card
-    title: 开放高风险（S0/S1）
-    metric: risks_open_s0s1
-  - type: signal_list
-    title: 全部信号
-`))
-	if err != nil {
-		panic(err) // 内置 Spec 编译期可控
-	}
-	return s
 }

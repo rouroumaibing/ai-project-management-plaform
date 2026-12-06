@@ -112,13 +112,7 @@ func DetectContradictions(p Pair) []Contradiction {
 }
 
 // Evidence 是矛盾的证据结构（结构化投影；自由文本不进通知层——M5 消费此结构）。
-type Evidence struct {
-	Field   string `json:"field"`
-	SourceA string `json:"source_a"`
-	ValueA  string `json:"value_a"`
-	SourceB string `json:"source_b"`
-	ValueB  string `json:"value_b"`
-}
+type Evidence = ledger.Evidence
 
 // Engine 是信号引擎。
 type Engine struct {
@@ -166,8 +160,8 @@ func (e *Engine) Scan(ctx context.Context, actor, project string) ([]string, err
 				Owner: p.A.Owner, ScopeProject: project,
 				SourceSystem: "signal-engine", SourceRef: dedupe,
 				Ext: map[string]any{
-					"kind": KindContradiction, "subject_refs": []string{p.A.ID, p.B.ID},
-					"evidence": ev,
+					ledger.ExtKind: KindContradiction, ledger.ExtSubjectRef: []string{p.A.ID, p.B.ID},
+					ledger.ExtEvidence: ev,
 				},
 			}
 			id, err := e.store.CreateEntity(ctx, actor, sig)
@@ -200,12 +194,12 @@ func (e *Engine) ConfirmSignal(ctx context.Context, actor, signalID, asType stri
 		return "", fmt.Errorf("%w: dismissed signal cannot be confirmed", ErrInvalidTransition)
 	}
 
-	evid, _ := json.Marshal(sig.Ext["evidence"])
+	evid, _ := json.Marshal(sig.Ext[ledger.ExtEvidence])
 	risk := ledger.Entity{
 		Type: asType, Title: sig.Title, Status: "open", Trust: "confirmed",
 		Owner: sig.Owner, ScopeProject: sig.ScopeProject,
 		SourceSystem: "signal-engine", SourceRef: "confirmed:" + sig.SourceRef,
-		Ext: map[string]any{"origin_signal": sig.ID, "evidence": json.RawMessage(evid)},
+		Ext: map[string]any{"origin_signal": sig.ID, ledger.ExtEvidence: json.RawMessage(evid)},
 	}
 	riskID, err := e.store.CreateEntity(ctx, actor, risk)
 	if err != nil {
@@ -301,7 +295,7 @@ func (e *Engine) DetectStaleness(ctx context.Context, actor, project string, bli
 			Type: "signal", Title: "数据陈旧：" + spot, Status: SigNew, Trust: "confirmed",
 			Owner: e.projectOwner(ctx, project), ScopeProject: project,
 			SourceSystem: "signal-engine", SourceRef: dedupe,
-			Ext: map[string]any{"kind": KindStaleness, "subject_refs": []string{}, "evidence": []Evidence{}},
+			Ext: map[string]any{ledger.ExtKind: KindStaleness, ledger.ExtSubjectRef: []string{}, ledger.ExtEvidence: []Evidence{}},
 		}
 		id, err := e.store.CreateEntity(ctx, actor, sig)
 		if err != nil {
@@ -344,7 +338,7 @@ func (e *Engine) DetectProcessFacts(ctx context.Context, actor, project string) 
 				Type: "signal", Title: fmt.Sprintf("过程事实：%s 的 %s 已变更 %d 次", r.Title, field, len(values)),
 				Status: SigNew, Trust: "confirmed", Owner: r.Owner, ScopeProject: project,
 				SourceSystem: "signal-engine", SourceRef: dedupe,
-				Ext: map[string]any{"kind": KindProcessFact, "subject_refs": []string{r.ID}, "evidence": []Evidence{}},
+				Ext: map[string]any{ledger.ExtKind: KindProcessFact, ledger.ExtSubjectRef: []string{r.ID}, ledger.ExtEvidence: []Evidence{}},
 			}
 			id, err := e.store.CreateEntity(ctx, actor, sig)
 			if err != nil {
